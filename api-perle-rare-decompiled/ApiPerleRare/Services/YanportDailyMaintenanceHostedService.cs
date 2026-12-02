@@ -196,10 +196,12 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 				WriteCursor(db, YanportDailyMaintenance.DayKey(utcStart));
 			}
 
+			int propagatedEnds = DoublonPublicationEnd.Propagate((MySqlConnection)db.Database.GetDbConnection());
+
 			string summary = string.Format(
 				"actifs={0}, cibles={1} (nouveaux={2}, tranche14j={3}/{4}, slot={5}, plafondEcarte={6}), lots={7} (echecs={8}), "
 				+ "fantomes: encoreActifs={9}, 404RecentsIgnores={10}, fermes={11} (404={12}, closYanport={13}, anomalie={14}); "
-				+ "doublons: groupes={15}, totalDoublons={16}, lies={17}, delies={18}, appliques={19}, anomalie={20}, duree={21:F1}s",
+				+ "doublons: groupes={15}, totalDoublons={16}, lies={17}, delies={18}, appliques={19}, anomalie={20}, finsPropager={21}, duree={22:F1}s",
 				actives.Count,
 				selection.Targets.Count,
 				selection.NewCount,
@@ -221,6 +223,7 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 				doublonPlan.ToClear.Count,
 				appliedDoublonUpdates,
 				doublonAnomaly,
+				propagatedEnds,
 				sw.Elapsed.TotalSeconds);
 
 			WriteTaskLog(db, parisStart, summary);

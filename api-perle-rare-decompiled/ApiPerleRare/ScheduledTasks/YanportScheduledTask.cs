@@ -7,11 +7,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
+using ApiPerleRare.Application.Doublons;
 using ApiPerleRare.Models;
 using ApiPerleRare.YanportModels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using MySqlConnector;
 
 namespace ApiPerleRare.ScheduledTasks;
 
@@ -517,6 +519,14 @@ public class YanportScheduledTask : AbstractScheduledTask
 					nb++;
 				}
 				dbContext.SaveChanges();
+				try
+				{
+					DoublonPublicationEnd.Propagate((MySqlConnection)dbContext.Database.GetDbConnection());
+				}
+				catch (Exception propagateEx)
+				{
+					LogError(_exchangeService, $"UrlSearch#{request.UsCle} : propagation fin de publication", propagateEx.ToString());
+				}
 				LogInfo($"Packet {packetNb}/{packets.Length} OK");
 			}
 			catch (Exception ex)

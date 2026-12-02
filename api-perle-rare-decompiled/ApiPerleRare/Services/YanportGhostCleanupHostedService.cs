@@ -4,6 +4,7 @@ using System.Data;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using ApiPerleRare.Application.Doublons;
 using ApiPerleRare.Models;
 using ApiPerleRare.ScheduledTasks;
 using Microsoft.EntityFrameworkCore;
@@ -148,6 +149,7 @@ public class YanportGhostCleanupHostedService : IHostedService, IDisposable
 			{
 				updatedRows = ApplyClosures(db, allToClose);
 			}
+			int propagatedEnds = DoublonPublicationEnd.Propagate((MySqlConnection)db.Database.GetDbConnection());
 			if (batchRateOk)
 			{
 				WriteCursor(db, YanportGhostCleanup.DayKey(utcStart));
@@ -155,7 +157,7 @@ public class YanportGhostCleanupHostedService : IHostedService, IDisposable
 			sw.Stop();
 			string summary =
 				$"checked={checkedCount}/{candidates.Count}, active={stillActive}, closed404={toCloseNotFound.Count}, "
-				+ $"closedEnded={toCloseEnded.Count}, updatedRows={updatedRows}, skippedRecent404={skippedRecent404}, "
+				+ $"closedEnded={toCloseEnded.Count}, updatedRows={updatedRows}, propagatedEnds={propagatedEnds}, skippedRecent404={skippedRecent404}, "
 				+ $"failedBatches={failedBatches}/{totalBatches}, elapsed={sw.Elapsed.TotalSeconds:N1}s";
 			AddTaskLog(db, parisStart, summary);
 			db.SaveChanges();

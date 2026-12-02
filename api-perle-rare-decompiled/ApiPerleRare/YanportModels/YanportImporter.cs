@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using ApiPerleRare.Application.Doublons;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
 using ApiPerleRare.RecupInfos;
@@ -260,6 +261,21 @@ public class YanportImporter
 			{
 				hasChanged = true;
 			}
+		}
+		try
+		{
+			DateTime? inherited = DoublonPublicationEnd.EarliestEnd(
+				property.PDateFin,
+				DoublonPublicationEnd.ReadSiblingEnd(_connection, property.PPropertyId, property.PDoublonPropertyId));
+			if (inherited.HasValue && (!property.PDateFin.HasValue || property.PDateFin.Value != inherited.Value || property.PState != 0))
+			{
+				property.PDateFin = inherited;
+				property.PState = 0;
+			}
+		}
+		catch (Exception inheritEx)
+		{
+			logger($"Erreur fin de publication du groupe : {inheritEx}");
 		}
 		try
 		{

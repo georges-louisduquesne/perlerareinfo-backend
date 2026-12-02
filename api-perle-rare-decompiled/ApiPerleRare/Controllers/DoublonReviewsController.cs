@@ -254,6 +254,10 @@ WHERE P_PropertyId = @id
 
 				DoublonCandidateStore.MarkDecided(conn, tx, row.GroupKey, decision, login, parisNow);
 				await tx.CommitAsync();
+				if (decision == "confirmed")
+				{
+					DoublonPublicationEnd.Propagate(conn);
+				}
 			}
 			catch
 			{
