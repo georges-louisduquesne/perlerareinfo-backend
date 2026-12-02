@@ -30,6 +30,8 @@ Environment=PR_YANPORT_DAILY_MAINTENANCE=on
 # Jobs complets autonomes gardés à off (remplacés par PR_YANPORT_DAILY_MAINTENANCE en mode économique).
 Environment=PR_YANPORT_GHOST_CLEANUP=off
 Environment=PR_YANPORT_DOUBLON_SYNC=off
+# File des groupes à rapprocher (CP + prix + surface), réalimentée à 8 h et 18 h heure de Paris.
+Environment=PR_DOUBLON_CANDIDATS=on
 # Same host as the current API: a shared session cookie name makes each API overwrite the other's session.
 Environment=PR_SESSION_COOKIE=.PerleRare.v2.Session
 Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false

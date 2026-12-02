@@ -10,6 +10,7 @@ using ApiPerleRare.Application.Authentication;
 using ApiPerleRare.Application.Catalog;
 using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Application.Disponibilites;
+using ApiPerleRare.Application.Doublons;
 using ApiPerleRare.Application.Events;
 using ApiPerleRare.Application.Exchange;
 using ApiPerleRare.Application.Files;
@@ -292,6 +293,10 @@ public class Startup
 			if (YanportDailyMaintenance.Enabled(Environment.GetEnvironmentVariable(YanportDailyMaintenance.EnvVar)))
 			{
 				services.AddHostedService<YanportDailyMaintenanceHostedService>();
+			}
+			if (DoublonCandidateLogic.Enabled(Environment.GetEnvironmentVariable(DoublonCandidateLogic.EnvVar)))
+			{
+				services.AddHostedService<DoublonCandidateHostedService>();
 			}
 		}
 		services.AddSingleton<IBackgroundTaskQueue, BackgroundTaskQueue>();

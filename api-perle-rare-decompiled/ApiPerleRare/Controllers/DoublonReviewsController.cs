@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Doublons;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
 using ApiPerleRare.ScheduledTasks;
+using ApiPerleRare.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
@@ -35,6 +37,13 @@ public class DoublonReviewsController : ControllerBase
 		public string Decision { get; set; }
 
 		public string Reason { get; set; }
+	}
+
+	public sealed class GroupDecisionRequest
+	{
+		public string GroupKey { get; set; }
+
+		public string Decision { get; set; }
 	}
 
 	private readonly ApplicationDbContext _context;
@@ -121,6 +130,212 @@ public class DoublonReviewsController : ControllerBase
 
 		object next = await BuildNextPayloadAsync(0);
 		return Ok(next);
+	}
+
+	/// <summary>
+	/// Prochain groupe de biens publiés encore seuls (même CP, même prix, surface à 1 m², 3 biens ou plus).
+	/// La file est réalimentée à 8 h et à 18 h, heure de Paris.
+	/// </summary>
+	[HttpGet("groups")]
+	public async Task<IActionResult> GetGroups([FromQuery] int skip = 0)
+	{
+		MySqlConnection conn = await OpenAsync();
+		try
+		{
+			DoublonCandidateStore.QueueSnapshot snap = DoublonCandidateStore.Read(conn, Math.Max(0, skip), rebuildIfDue: true);
+			if (!snap.TableReady)
+			{
+				return Ok(new
+				{
+					remainingCount = 0,
+					confirmedCount = 0,
+					rejectedCount = 0,
+					tableReady = false,
+					currentIndex = 0,
+					group = (object)null,
+				});
+			}
+			return Ok(await BuildGroupPayloadAsync(snap));
+		}
+		catch (MySqlException ex) when (ex.Number == 1146)
+		{
+			return Ok(new
+			{
+				remainingCount = 0,
+				confirmedCount = 0,
+				rejectedCount = 0,
+				tableReady = false,
+				currentIndex = 0,
+				group = (object)null,
+			});
+		}
+	}
+
+	/// <summary>
+	/// Regrouper écrit <c>P_DoublonPropertyId</c> (lu par le Métamoteur). Pas doublon enregistre le refus
+	/// et laisse les biens séparés.
+	/// </summary>
+	[HttpPost("decide-group")]
+	public async Task<IActionResult> DecideGroup([FromBody] GroupDecisionRequest request)
+	{
+		if (request == null || string.IsNullOrWhiteSpace(request.GroupKey)
+			|| !DoublonReviewLogic.TryNormalizeDecision(request.Decision, out string decision))
+		{
+			return BadRequest(new { error = "Paramètres invalides (groupKey, decision='confirmed'|'rejected')." });
+		}
+
+		MySqlConnection conn = await OpenAsync();
+		DoublonCandidateStore.QueueRow row;
+		try
+		{
+			row = DoublonCandidateStore.FindPending(conn, request.GroupKey.Trim());
+		}
+		catch (MySqlException ex) when (ex.Number == 1146)
+		{
+			return StatusCode(503, new
+			{
+				error = "Table property_doublon_candidat absente : exécuter infra/ovh/sql/20261202-property-doublon-candidat.sql sur MariaDB."
+			});
+		}
+		if (row == null || row.PropertyIds.Count < DoublonCandidateLogic.MinGroupSize)
+		{
+			return BadRequest(new { error = "Ce groupe n'est plus dans la file." });
+		}
+
+		string login = this.GetUserLogin() ?? "admin";
+		DateTime parisNow = YanportDailyMaintenance.ToParisTime(DateTime.UtcNow);
+		string master = row.PropertyIds[0];
+
+		try
+		{
+			using MySqlTransaction tx = await conn.BeginTransactionAsync();
+			try
+			{
+				for (int i = 0; i < row.PropertyIds.Count; i++)
+				{
+					for (int j = i + 1; j < row.PropertyIds.Count; j++)
+					{
+						if (!DoublonReviewLogic.TryCanonicalizePair(row.PropertyIds[i], row.PropertyIds[j], out string idA, out string idB))
+						{
+							continue;
+						}
+						using MySqlCommand cmd = conn.CreateCommand();
+						cmd.Transaction = tx;
+						cmd.CommandText = DoublonReviewLogic.UpsertReviewSql;
+						cmd.Parameters.AddWithValue("@idA", idA);
+						cmd.Parameters.AddWithValue("@idB", idB);
+						cmd.Parameters.AddWithValue("@decision", decision);
+						cmd.Parameters.AddWithValue("@reason", DoublonCandidateLogic.ReviewReason);
+						cmd.Parameters.AddWithValue("@reviewedBy", login);
+						cmd.Parameters.AddWithValue("@reviewedAt", parisNow);
+						await cmd.ExecuteNonQueryAsync();
+					}
+				}
+
+				if (decision == DoublonReviewLogic.DecisionConfirmed)
+				{
+					using MySqlCommand linkCmd = conn.CreateCommand();
+					linkCmd.Transaction = tx;
+					linkCmd.CommandText = @"
+UPDATE property
+SET P_DoublonPropertyId = @master
+WHERE P_PropertyId = @id
+  AND P_State = 1
+  AND (P_DoublonPropertyId IS NULL OR P_DoublonPropertyId = '')";
+					MySqlParameter pMaster = linkCmd.Parameters.Add("@master", MySqlDbType.VarChar, 40);
+					MySqlParameter pId = linkCmd.Parameters.Add("@id", MySqlDbType.VarChar, 40);
+					pMaster.Value = master;
+					for (int i = 1; i < row.PropertyIds.Count; i++)
+					{
+						pId.Value = row.PropertyIds[i];
+						await linkCmd.ExecuteNonQueryAsync();
+					}
+				}
+
+				DoublonCandidateStore.MarkDecided(conn, tx, row.GroupKey, decision, login, parisNow);
+				await tx.CommitAsync();
+			}
+			catch
+			{
+				await tx.RollbackAsync();
+				throw;
+			}
+		}
+		catch (MySqlException ex) when (ex.Number == 1146)
+		{
+			return StatusCode(503, new
+			{
+				error = "Table property_doublon_review absente : exécuter infra/ovh/sql/20261123-property-doublon-review.sql sur MariaDB."
+			});
+		}
+
+		DoublonCandidateStore.QueueSnapshot snap = DoublonCandidateStore.Read(conn, 0, rebuildIfDue: false);
+		return Ok(await BuildGroupPayloadAsync(snap));
+	}
+
+	private async Task<MySqlConnection> OpenAsync()
+	{
+		MySqlConnection conn = (MySqlConnection)_context.Database.GetDbConnection();
+		if (conn.State != ConnectionState.Open)
+		{
+			await conn.OpenAsync();
+		}
+		return conn;
+	}
+
+	private async Task<object> BuildGroupPayloadAsync(DoublonCandidateStore.QueueSnapshot snap)
+	{
+		if (snap.Current == null)
+		{
+			return new
+			{
+				remainingCount = snap.Pending,
+				confirmedCount = snap.Confirmed,
+				rejectedCount = snap.Rejected,
+				tableReady = snap.TableReady,
+				currentIndex = 0,
+				group = (object)null,
+			};
+		}
+
+		List<string> ids = snap.Current.PropertyIds;
+		List<Property> found = await _context.Property.AsNoTracking()
+			.Where((Property p) => ids.Contains(p.PPropertyId))
+			.ToListAsync();
+		Dictionary<string, Property> byId = new Dictionary<string, Property>(StringComparer.Ordinal);
+		foreach (Property property in found)
+		{
+			EncodingHelper.FixEncodingInStringProperties(property);
+			byId[property.PPropertyId] = property;
+		}
+		List<Property> members = new List<Property>();
+		foreach (string id in ids)
+		{
+			if (byId.TryGetValue(id, out Property property))
+			{
+				members.Add(property);
+			}
+		}
+
+		return new
+		{
+			remainingCount = snap.Pending,
+			confirmedCount = snap.Confirmed,
+			rejectedCount = snap.Rejected,
+			tableReady = snap.TableReady,
+			currentIndex = snap.CurrentIndex,
+			group = new
+			{
+				groupKey = snap.Current.GroupKey,
+				pairCount = snap.Current.PairCount,
+				memberCount = snap.Current.MemberCount,
+				cp = snap.Current.Cp,
+				prix = snap.Current.Prix,
+				surfaceMin = snap.Current.SurfaceMin,
+				surfaceMax = snap.Current.SurfaceMax,
+				members,
+			},
+		};
 	}
 
 	private async Task<object> BuildNextPayloadAsync(int skip)
