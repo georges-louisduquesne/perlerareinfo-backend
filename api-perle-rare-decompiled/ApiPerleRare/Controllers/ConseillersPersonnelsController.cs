@@ -27,11 +27,18 @@ public class ConseillersPersonnelsController : ControllerBase
 
 	private readonly PublicParcoursPublisher _publicPages;
 
-	public ConseillersPersonnelsController(ApplicationDbContext context, ImportConseillerPhotoUseCase photo, PublicParcoursPublisher publicPages)
+	private readonly IFirebaseMobileAccessLookup _firebaseMobileAccess;
+
+	public ConseillersPersonnelsController(
+		ApplicationDbContext context,
+		ImportConseillerPhotoUseCase photo,
+		PublicParcoursPublisher publicPages,
+		IFirebaseMobileAccessLookup firebaseMobileAccess = null)
 	{
 		_context = context;
 		_photo = photo;
 		_publicPages = publicPages;
+		_firebaseMobileAccess = firebaseMobileAccess;
 	}
 
 	private static readonly string[] RestrictedFilterTokens = new string[13] { "motdepasse", "autologin", "pieceidentite", "datenaissance", "melperso", "adresse", "commentaire", "linkedin", "instagram", "googlebusinessprofile", "cpgoogle", "calendriercal", "origine" };
@@ -310,6 +317,29 @@ public class ConseillersPersonnelsController : ControllerBase
 		}
 		await _publicPages.PublishProfileChangesAsync(stored, conseillersPersonnels, HttpContext.RequestAborted);
 		return NoContent();
+	}
+
+	[HttpGet("{id}/acces-mobile/statut")]
+	[Authorize(Roles = "Admin")]
+	public async Task<IActionResult> GetMobileAccessStatus(uint id)
+	{
+		ConseillersPersonnels cp = await _context.ConseillersPersonnels
+			.AsNoTracking()
+			.FirstOrDefaultAsync((ConseillersPersonnels e) => e.CpRefConseiller == id, HttpContext.RequestAborted);
+		if (cp == null)
+		{
+			return NotFound();
+		}
+		bool eligible = FirebaseMobileAccessLookup.IsAgentCommercialActif(cp.CpStatut, cp.CpActif)
+			&& FirebaseMobileAccessLookup.IsPerleRareMailbox(cp.CpMel);
+		if (!eligible)
+		{
+			return Ok(new { eligible = false, exists = false });
+		}
+		bool? exists = _firebaseMobileAccess == null
+			? null
+			: await _firebaseMobileAccess.EmailExistsAsync(cp.CpMel, HttpContext.RequestAborted);
+		return Ok(new { eligible = true, exists });
 	}
 
 	[HttpPost("{id}/photo")]
