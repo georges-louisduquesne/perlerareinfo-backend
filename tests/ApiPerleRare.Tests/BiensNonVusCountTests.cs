@@ -10,28 +10,45 @@ namespace ApiPerleRare.Tests;
 public class BiensNonVusCountTests
 {
 	[Fact]
-	public void Sql_looks_up_each_conseiller_column_and_keeps_the_property_join()
+	public void Sql_sums_unread_active_properties_of_active_search_clients_for_every_role()
 	{
 		string sql = BiensNonVusCount.Sql;
-		Assert.Equal(2, CountOf(sql, "INNER JOIN property p ON p.P_PropertyId = pc.PC_PropertyId"));
-		Assert.Equal(2, CountOf(sql, "pc.PC_Actif = 1 AND pc.PC_Vu <> 1"));
-		Assert.Contains("cr.C_NomFamilleConseiller = @conseillerid", sql);
-		Assert.Contains("cr.C_2emeConseiller = @conseillerid2", sql);
-		Assert.Contains("UNION", sql);
+		Assert.Equal(6, BiensNonVusCount.RoleCount);
+		Assert.Equal(1, CountOf(sql, "cr.C_Apporteur = @login0"));
+		Assert.Equal(1, CountOf(sql, "cr.C_2emeApporteur = @login1"));
+		Assert.Equal(1, CountOf(sql, "cr.C_Negociateur = @login2"));
+		Assert.Equal(1, CountOf(sql, "cr.C_2emeNegociateur = @login3"));
+		Assert.Equal(1, CountOf(sql, "cr.C_NomFamilleConseiller = @login4"));
+		Assert.Equal(1, CountOf(sql, "cr.C_2emeConseiller = @login5"));
+		Assert.Equal(5, CountOf(sql, "UNION"));
 		Assert.DoesNotContain(" OR ", sql);
+		Assert.Equal(6, CountOf(sql, "cr.C_Statut = 'CLIENT ACTIF'"));
+		Assert.Equal(6, CountOf(sql, "cr.C_TypeRecherche = '0'"));
+		Assert.DoesNotContain("PROSPECT", sql);
+		Assert.Equal(6, CountOf(sql, "pc.PC_Actif = 1 AND pc.PC_Vu = 0"));
+		Assert.DoesNotContain("PC_Vu <> 1", sql);
+		Assert.Equal(6, CountOf(sql, "p.P_DateFin IS NULL"));
+		Assert.Equal(6, CountOf(sql, "NOT EXISTS"));
+		Assert.Contains("e.E_Statut = 1", sql);
+		Assert.Contains("'RV COMPROMIS'", sql);
+		Assert.Contains("'RV ACTE AUTHENT.'", sql);
+		Assert.Contains("'RV ACTE AUTHENT'", sql);
+		Assert.Contains("COUNT(DISTINCT grp) AS nonlus", sql);
+		Assert.Contains("GROUP BY C_RefContact, C_Prenom, C_NomFamille", sql);
+		Assert.Equal(6, CountOf(sql, "COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) AS grp"));
 	}
 
 	[Fact]
 	public void Sql_deduplicates_multi_agency_properties_per_contact_and_accueil_stats_follow_suit()
 	{
 		string sql = BiensNonVusCount.Sql;
-		Assert.Equal(2, CountOf(sql, "COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId)"));
-		Assert.Equal(2, CountOf(sql, "SELECT pc.PC_RefContact, COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) AS grp"));
+		Assert.Equal(6, CountOf(sql, "COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId)"));
 
 		string accueilSql = ListContactsRechercheAccueilUseCase.BuildAnnoncesStatsSql("101,102");
 		Assert.Contains("COUNT(DISTINCT CASE WHEN pc.PC_Vu = 0 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS nonlus", accueilSql);
 		Assert.Contains("COUNT(DISTINCT CASE WHEN pc.PC_Vu = 1 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS lus", accueilSql);
 		Assert.Contains("COUNT(DISTINCT COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId)) AS total", accueilSql);
+		Assert.Contains("p.P_DateFin IS NULL AND pc.PC_Actif=1", accueilSql);
 	}
 
 	[Fact]
@@ -39,14 +56,14 @@ public class BiensNonVusCountTests
 	{
 		using MemoryCache cache = new MemoryCache(new MemoryCacheOptions());
 		int calls = 0;
-		long Next()
+		NonVusSnapshot Next()
 		{
 			calls++;
-			return calls;
+			return Snap(calls);
 		}
-		Assert.Equal(1L, BiensNonVusCount.GetOrCompute(cache, "alice", Next));
-		Assert.Equal(1L, BiensNonVusCount.GetOrCompute(cache, "alice", Next));
-		Assert.Equal(2L, BiensNonVusCount.GetOrCompute(cache, "bob", Next));
+		Assert.Equal(1L, BiensNonVusCount.GetOrCompute(cache, "alice", Next).Total);
+		Assert.Equal(1L, BiensNonVusCount.GetOrCompute(cache, "alice", Next).Total);
+		Assert.Equal(2L, BiensNonVusCount.GetOrCompute(cache, "bob", Next).Total);
 		Assert.Equal(2, calls);
 	}
 
@@ -56,16 +73,16 @@ public class BiensNonVusCountTests
 		using MemoryCache cache = new MemoryCache(new MemoryCacheOptions());
 		Assert.Throws<InvalidOperationException>(() =>
 			BiensNonVusCount.GetOrCompute(cache, "alice", () => throw new InvalidOperationException("boom")));
-		Assert.Equal(4L, BiensNonVusCount.GetOrCompute(cache, "alice", () => 4L));
+		Assert.Equal(4L, BiensNonVusCount.GetOrCompute(cache, "alice", () => Snap(4L)).Total);
 	}
 
 	[Fact]
 	public void Expired_count_is_recomputed()
 	{
 		using MemoryCache cache = new MemoryCache(new MemoryCacheOptions());
-		Assert.Equal(1L, BiensNonVusCount.GetOrCompute(cache, "alice", () => 1L, TimeSpan.FromMilliseconds(20)));
+		Assert.Equal(1L, BiensNonVusCount.GetOrCompute(cache, "alice", () => Snap(1L), TimeSpan.FromMilliseconds(20)).Total);
 		Thread.Sleep(80);
-		Assert.Equal(2L, BiensNonVusCount.GetOrCompute(cache, "alice", () => 2L, TimeSpan.FromMilliseconds(20)));
+		Assert.Equal(2L, BiensNonVusCount.GetOrCompute(cache, "alice", () => Snap(2L), TimeSpan.FromMilliseconds(20)).Total);
 	}
 
 	[Fact]
@@ -82,6 +99,25 @@ public class BiensNonVusCountTests
 		Assert.Equal(-1L, BiensNonVusCount.ReadCount(null));
 		Assert.Equal(-1L, BiensNonVusCount.ReadCount(DBNull.Value));
 		Assert.Throws<Exception>(() => BiensNonVusCount.ReadCount("12"));
+	}
+
+	[Fact]
+	public void Badge_is_the_sum_of_each_client_volume()
+	{
+		long total = BiensNonVusCount.Sum(new[]
+		{
+			new BienNonVuClient { Nonlus = 4 },
+			new BienNonVuClient { Nonlus = 0 },
+			new BienNonVuClient { Nonlus = 2 },
+			null,
+		});
+		Assert.Equal(6L, total);
+		Assert.Equal(0L, BiensNonVusCount.Sum(null));
+	}
+
+	private static NonVusSnapshot Snap(long total)
+	{
+		return new NonVusSnapshot { Total = total };
 	}
 
 	private static int CountOf(string text, string fragment)

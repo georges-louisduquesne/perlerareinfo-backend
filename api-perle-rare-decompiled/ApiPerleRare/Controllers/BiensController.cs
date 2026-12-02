@@ -80,7 +80,7 @@ public class BiensController : ControllerBase
 		try
 		{
 			string login = this.GetUserLogin();
-			return BiensNonVusCount.GetOrCompute(_memoryCache, login, () => CountNonVus(login));
+			return LoadNonVus(login).Total;
 		}
 		catch (Exception ex)
 		{
@@ -88,7 +88,28 @@ public class BiensController : ControllerBase
 		}
 	}
 
-	private long CountNonVus(string login)
+	[HttpGet]
+	[Route("NonVus/Clients")]
+	[Authorize]
+	public ActionResult<IReadOnlyList<BienNonVuClient>> GetBiensNonVusClients()
+	{
+		try
+		{
+			string login = this.GetUserLogin();
+			return Ok(LoadNonVus(login).Clients);
+		}
+		catch (Exception ex)
+		{
+			return BadRequest(ex.ToString());
+		}
+	}
+
+	private NonVusSnapshot LoadNonVus(string login)
+	{
+		return BiensNonVusCount.GetOrCompute(_memoryCache, login, () => QueryNonVus(login));
+	}
+
+	private NonVusSnapshot QueryNonVus(string login)
 	{
 		MySqlConnection c = (MySqlConnection)_context.Database.GetDbConnection();
 		if (c.State != ConnectionState.Open)
@@ -97,9 +118,27 @@ public class BiensController : ControllerBase
 		}
 		using MySqlCommand cmd = c.CreateCommand();
 		cmd.CommandText = BiensNonVusCount.Sql;
-		cmd.Parameters.AddWithValue("@conseillerid", login);
-		cmd.Parameters.AddWithValue("@conseillerid2", login);
-		return BiensNonVusCount.ReadCount(cmd.ExecuteScalar());
+		for (int i = 0; i < BiensNonVusCount.RoleCount; i++)
+		{
+			cmd.Parameters.AddWithValue(BiensNonVusCount.RoleParameter(i), login ?? "");
+		}
+		List<BienNonVuClient> clients = new List<BienNonVuClient>();
+		using (MySqlDataReader reader = cmd.ExecuteReader())
+		{
+			while (reader.Read())
+			{
+				BienNonVuClient client = BiensNonVusCount.ReadClient(reader);
+				if (client.Nonlus > 0)
+				{
+					clients.Add(client);
+				}
+			}
+		}
+		return new NonVusSnapshot
+		{
+			Total = BiensNonVusCount.Sum(clients),
+			Clients = clients,
+		};
 	}
 
 	[HttpGet("{id}")]
