@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
+using ApiPerleRare.Application.Agences;
 using ApiPerleRare.Application.Files;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Infrastructure.Yanport;
@@ -42,15 +43,23 @@ public class IntermediairesDirectsController : ControllerBase
 
 		public int ICodePostal { get; set; }
 
+		public string IVille { get; set; }
+
 		public string ITelephone { get; set; }
 
 		public string ITelephone2 { get; set; }
+
+		public string ILogo { get; set; }
+
+		public int IActif { get; set; }
 
 		public int Nb { get; set; }
 
 		public IntermediairesDirectsContactIntermediaire[] Contacts { get; set; }
 
 		public string I2UrlSite { get; set; }
+
+		public string I2Icon { get; set; }
 	}
 
 	public class IntermediairesDirectsContactIntermediaire
@@ -339,15 +348,11 @@ VALUES (@searchId, 'modif', 0, @agencyId, '', '', @champs)";
 		{
 			c.Open();
 		}
-		if (!c.DoesTableExist($"annonces_refcontact_{contactId}"))
-		{
-			return new IntermediairesDirectsWithNb[0];
-		}
-		string select = $"select I_RefIntermediaire, I_NomIntermediaire, I_Standing, I_DiffusionSitePropre, I_Intercabinet, I_GroupeEventuel, I_QualiteRelation, I_AdhIntercabinet, I_Adresse1, I_CodePostal, I_Telephone, I_Telephone2, count(*) as Nb from intermediaires_directs id\r\n\tinner join annonces_refcontact_{contactId} ar\r\n\tinner join annonces_globales ag on ar.A_RefAnnGlob=ag.AG_Ref\r\n\twhere id.I_Actif=1 and ag.AG_TelAnnonceur is not null and ag.AG_TelAnnonceur <> '' and\r\n\t(id.I_Telephone = ag.AG_TelAnnonceur or id.I_Telephone2= ag.AG_TelAnnonceur or id.I_RefIntermediaire in (select ci.C_RefIntermediaire from contact_intermediaire ci where ci.C_Tel=ag.AG_TelAnnonceur) )\r\n\tand (ag.AG_DateFin is null or ag.AG_DateFin>date_add(now(),interval -2 year))\r\n\tgroup by I_RefIntermediaire, I_NomIntermediaire, I_Standing, I_DiffusionSitePropre, I_Intercabinet, I_GroupeEventuel, I_QualiteRelation, I_AdhIntercabinet, I_Adresse1, I_CodePostal, I_Telephone, I_Telephone2\r\n\torder by nb desc\r\n\tlimit 0,30";
 		IntermediairesDirectsWithNb[] intermediaires;
 		using (MySqlCommand cmd = c.CreateCommand())
 		{
-			cmd.CommandText = select;
+			cmd.CommandText = Top30AgencesQuery.Sql;
+			cmd.Parameters.AddWithValue("@contactId", contactId);
 			using MySqlDataReader reader = cmd.ExecuteReader();
 			intermediaires = reader.ToModels<IntermediairesDirectsWithNb>();
 		}
@@ -377,7 +382,7 @@ VALUES (@searchId, 'modif', 0, @agencyId, '', '', @champs)";
 		{
 			var data = (from intermediairesIndirects in _context.IntermediairesIndirects
 				where groups.Contains(intermediairesIndirects.I2NomIntermIndirect)
-				select new { intermediairesIndirects.I2NomIntermIndirect, intermediairesIndirects.I2UrlSite }).ToArray();
+				select new { intermediairesIndirects.I2NomIntermIndirect, intermediairesIndirects.I2UrlSite, intermediairesIndirects.I2Icon }).ToArray();
 			IntermediairesDirectsWithNb[] array2 = intermediaires;
 			foreach (IntermediairesDirectsWithNb i2 in array2)
 			{
@@ -385,6 +390,7 @@ VALUES (@searchId, 'modif', 0, @agencyId, '', '', @champs)";
 				if (d != null)
 				{
 					i2.I2UrlSite = d.I2UrlSite;
+					i2.I2Icon = d.I2Icon;
 				}
 			}
 		}
