@@ -86,4 +86,42 @@ public class DoublonCandidateLogicTests
 		DateTime paris = new DateTime(2026, 12, 2, hour, 15, 0);
 		Assert.Equal(expected, DoublonCandidateLogic.ShouldRebuild(lastSlot, paris));
 	}
+
+	[Fact]
+	public void TrySelection_keeps_group_order_and_requires_two_members()
+	{
+		List<string> group = new List<string> { "m", "a", "b", "c" };
+		Assert.True(DoublonCandidateLogic.TrySelection(group, new[] { "c", "a" }, out List<string> selected, out string error));
+		Assert.Null(error);
+		Assert.Equal(new[] { "a", "c" }, selected);
+		Assert.True(DoublonCandidateLogic.TrySelection(group, null, out List<string> all, out _));
+		Assert.Equal(group, all);
+		Assert.False(DoublonCandidateLogic.TrySelection(group, new[] { "a" }, out _, out error));
+		Assert.False(DoublonCandidateLogic.TrySelection(group, new[] { "a", "hors" }, out _, out error));
+	}
+
+	[Fact]
+	public void PairsTouching_drops_the_checked_properties_from_the_rest_of_the_group()
+	{
+		List<string> group = new List<string> { "a", "b", "c", "d" };
+		List<(string A, string B)> rejected = DoublonCandidateLogic.PairsTouching(group, new[] { "a", "b" });
+		Assert.Equal(5, rejected.Count);
+		Assert.Contains(("a", "b"), rejected);
+		Assert.Contains(("a", "d"), rejected);
+		Assert.Contains(("b", "c"), rejected);
+		Assert.DoesNotContain(("c", "d"), rejected);
+		Assert.Equal(new[] { "c", "d" }, DoublonCandidateLogic.ExceptIds(group, new[] { "a", "b" }));
+		Assert.Single(DoublonCandidateLogic.PairsWithin(new[] { "a", "c" }));
+	}
+
+	[Fact]
+	public void ChooseMasterId_picks_the_earliest_publication_among_the_checked_properties()
+	{
+		string master = DoublonCandidateLogic.ChooseMasterId(new[]
+		{
+			L("late", "92200", 1, 1, new DateTime(2026, 10, 15)),
+			L("early", "92200", 1, 1, new DateTime(2026, 6, 24)),
+		});
+		Assert.Equal("early", master);
+	}
 }

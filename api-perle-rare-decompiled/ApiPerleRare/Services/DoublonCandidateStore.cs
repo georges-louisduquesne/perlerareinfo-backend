@@ -177,6 +177,49 @@ WHERE PDC_GroupKey = @key AND PDC_Status = 'pending'";
 		cmd.ExecuteNonQuery();
 	}
 
+	internal static void InsertPendingRemainder(
+		MySqlConnection conn,
+		MySqlTransaction tx,
+		QueueRow source,
+		IReadOnlyList<string> remaining,
+		DateTime builtAt)
+	{
+		if (source == null || remaining == null || remaining.Count < DoublonCandidateLogic.MinGroupSize)
+		{
+			return;
+		}
+		string key = DoublonCandidateLogic.GroupKeyFor(remaining);
+		if (string.IsNullOrEmpty(key) || string.Equals(key, source.GroupKey, StringComparison.Ordinal))
+		{
+			return;
+		}
+		using MySqlCommand cmd = conn.CreateCommand();
+		cmd.Transaction = tx;
+		cmd.CommandText = @"
+INSERT INTO property_doublon_candidat
+  (PDC_GroupKey, PDC_PropertyIds, PDC_PairCount, PDC_MemberCount, PDC_Cp, PDC_Prix, PDC_SurfaceMin, PDC_SurfaceMax, PDC_Status, PDC_BuiltAt)
+VALUES
+  (@key, @ids, @pairs, @members, @cp, @prix, @smin, @smax, 'pending', @built)
+ON DUPLICATE KEY UPDATE
+  PDC_PropertyIds = VALUES(PDC_PropertyIds),
+  PDC_PairCount = VALUES(PDC_PairCount),
+  PDC_MemberCount = VALUES(PDC_MemberCount),
+  PDC_Status = 'pending',
+  PDC_ReviewedAt = NULL,
+  PDC_ReviewedBy = NULL,
+  PDC_BuiltAt = VALUES(PDC_BuiltAt)";
+		cmd.Parameters.AddWithValue("@key", key);
+		cmd.Parameters.AddWithValue("@ids", string.Join("|", remaining));
+		cmd.Parameters.AddWithValue("@pairs", DoublonCandidateLogic.PairCountOf(remaining.Count));
+		cmd.Parameters.AddWithValue("@members", remaining.Count);
+		cmd.Parameters.AddWithValue("@cp", source.Cp ?? "");
+		cmd.Parameters.AddWithValue("@prix", source.Prix);
+		cmd.Parameters.AddWithValue("@smin", source.SurfaceMin);
+		cmd.Parameters.AddWithValue("@smax", source.SurfaceMax);
+		cmd.Parameters.AddWithValue("@built", builtAt);
+		cmd.ExecuteNonQuery();
+	}
+
 	internal static int EnsureFresh(MySqlConnection conn)
 	{
 		lock (Gate)

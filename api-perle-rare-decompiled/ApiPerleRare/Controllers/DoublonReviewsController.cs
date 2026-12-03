@@ -44,6 +44,8 @@ public class DoublonReviewsController : ControllerBase
 		public string GroupKey { get; set; }
 
 		public string Decision { get; set; }
+
+		public List<string> PropertyIds { get; set; }
 	}
 
 	private readonly ApplicationDbContext _context;
@@ -201,35 +203,59 @@ public class DoublonReviewsController : ControllerBase
 		{
 			return BadRequest(new { error = "Ce groupe n'est plus dans la file." });
 		}
+		if (!DoublonCandidateLogic.TrySelection(row.PropertyIds, request.PropertyIds, out List<string> selected, out string selectError))
+		{
+			return BadRequest(new { error = selectError });
+		}
 
 		string login = this.GetUserLogin() ?? "admin";
 		DateTime parisNow = YanportDailyMaintenance.ToParisTime(DateTime.UtcNow);
-		string master = row.PropertyIds[0];
+		List<Property> selectedProperties = await _context.Property.AsNoTracking()
+			.Where((Property p) => selected.Contains(p.PPropertyId))
+			.ToListAsync();
+		Dictionary<string, Property> selectedById = new Dictionary<string, Property>(StringComparer.Ordinal);
+		foreach (Property property in selectedProperties)
+		{
+			selectedById[property.PPropertyId] = property;
+		}
+		List<DoublonCandidateLogic.Listing> masterCandidates = new List<DoublonCandidateLogic.Listing>();
+		foreach (string id in selected)
+		{
+			selectedById.TryGetValue(id, out Property property);
+			masterCandidates.Add(new DoublonCandidateLogic.Listing(
+				id,
+				"",
+				0,
+				0,
+				property?.PDateDebut,
+				property?.PDateCreation));
+		}
+		string master = DoublonCandidateLogic.ChooseMasterId(masterCandidates);
+		List<(string A, string B)> pairs = decision == DoublonReviewLogic.DecisionConfirmed
+			? DoublonCandidateLogic.PairsWithin(selected)
+			: DoublonCandidateLogic.PairsTouching(row.PropertyIds, selected);
 
 		try
 		{
 			using MySqlTransaction tx = await conn.BeginTransactionAsync();
 			try
 			{
-				for (int i = 0; i < row.PropertyIds.Count; i++)
+				foreach ((string leftId, string rightId) in pairs)
 				{
-					for (int j = i + 1; j < row.PropertyIds.Count; j++)
+					if (!DoublonReviewLogic.TryCanonicalizePair(leftId, rightId, out string idA, out string idB))
 					{
-						if (!DoublonReviewLogic.TryCanonicalizePair(row.PropertyIds[i], row.PropertyIds[j], out string idA, out string idB))
-						{
-							continue;
-						}
-						using MySqlCommand cmd = conn.CreateCommand();
-						cmd.Transaction = tx;
-						cmd.CommandText = DoublonReviewLogic.UpsertReviewSql;
-						cmd.Parameters.AddWithValue("@idA", idA);
-						cmd.Parameters.AddWithValue("@idB", idB);
-						cmd.Parameters.AddWithValue("@decision", decision);
-						cmd.Parameters.AddWithValue("@reason", DoublonCandidateLogic.ReviewReason);
-						cmd.Parameters.AddWithValue("@reviewedBy", login);
-						cmd.Parameters.AddWithValue("@reviewedAt", parisNow);
-						await cmd.ExecuteNonQueryAsync();
+						continue;
 					}
+					using MySqlCommand cmd = conn.CreateCommand();
+					cmd.Transaction = tx;
+					cmd.CommandText = DoublonReviewLogic.UpsertReviewSql;
+					cmd.Parameters.AddWithValue("@idA", idA);
+					cmd.Parameters.AddWithValue("@idB", idB);
+					cmd.Parameters.AddWithValue("@decision", decision);
+					cmd.Parameters.AddWithValue("@reason", DoublonCandidateLogic.ReviewReason);
+					cmd.Parameters.AddWithValue("@reviewedBy", login);
+					cmd.Parameters.AddWithValue("@reviewedAt", parisNow);
+					await cmd.ExecuteNonQueryAsync();
 				}
 
 				if (decision == DoublonReviewLogic.DecisionConfirmed)
@@ -245,14 +271,24 @@ WHERE P_PropertyId = @id
 					MySqlParameter pMaster = linkCmd.Parameters.Add("@master", MySqlDbType.VarChar, 40);
 					MySqlParameter pId = linkCmd.Parameters.Add("@id", MySqlDbType.VarChar, 40);
 					pMaster.Value = master;
-					for (int i = 1; i < row.PropertyIds.Count; i++)
+					foreach (string id in selected)
 					{
-						pId.Value = row.PropertyIds[i];
+						if (string.Equals(id, master, StringComparison.Ordinal))
+						{
+							continue;
+						}
+						pId.Value = id;
 						await linkCmd.ExecuteNonQueryAsync();
 					}
 				}
 
 				DoublonCandidateStore.MarkDecided(conn, tx, row.GroupKey, decision, login, parisNow);
+				DoublonCandidateStore.InsertPendingRemainder(
+					conn,
+					tx,
+					row,
+					DoublonCandidateLogic.ExceptIds(row.PropertyIds, selected),
+					parisNow);
 				await tx.CommitAsync();
 				if (decision == "confirmed")
 				{

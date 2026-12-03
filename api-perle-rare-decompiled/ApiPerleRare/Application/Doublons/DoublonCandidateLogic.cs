@@ -110,6 +110,161 @@ WHERE p.P_State = 1
 		return (yesterday.Year * 10000 + yesterday.Month * 100 + yesterday.Day) * 10 + 1;
 	}
 
+	/// <summary>
+	/// Biens cochés, dans l'ordre du groupe. Une liste vide reprend tout le groupe.
+	/// Il en faut au moins deux, et chacun doit appartenir au groupe.
+	/// </summary>
+	internal static bool TrySelection(
+		IReadOnlyList<string> groupIds,
+		IReadOnlyList<string> requested,
+		out List<string> selected,
+		out string error)
+	{
+		selected = new List<string>();
+		error = null;
+		if (groupIds == null || groupIds.Count < 2)
+		{
+			error = "Ce groupe ne contient pas assez de biens.";
+			return false;
+		}
+		HashSet<string> allowed = new HashSet<string>(StringComparer.Ordinal);
+		foreach (string id in groupIds)
+		{
+			if (!string.IsNullOrWhiteSpace(id))
+			{
+				allowed.Add(id.Trim());
+			}
+		}
+		HashSet<string> wanted = new HashSet<string>(StringComparer.Ordinal);
+		bool explicitSelection = false;
+		if (requested != null)
+		{
+			foreach (string raw in requested)
+			{
+				string id = raw?.Trim();
+				if (string.IsNullOrEmpty(id))
+				{
+					continue;
+				}
+				explicitSelection = true;
+				if (!allowed.Contains(id))
+				{
+					error = "Un bien coché n'appartient pas à ce groupe.";
+					selected.Clear();
+					return false;
+				}
+				wanted.Add(id);
+			}
+		}
+		foreach (string id in groupIds)
+		{
+			string trimmed = id?.Trim();
+			if (string.IsNullOrEmpty(trimmed))
+			{
+				continue;
+			}
+			if (!explicitSelection || wanted.Contains(trimmed))
+			{
+				selected.Add(trimmed);
+			}
+		}
+		if (selected.Count < 2)
+		{
+			error = "Cochez au moins deux biens.";
+			selected.Clear();
+			return false;
+		}
+		return true;
+	}
+
+	internal static string ChooseMasterId(IEnumerable<Listing> listings)
+	{
+		List<Listing> list = new List<Listing>();
+		if (listings != null)
+		{
+			foreach (Listing item in listings)
+			{
+				if (item != null && !string.IsNullOrWhiteSpace(item.PropertyId))
+				{
+					list.Add(item);
+				}
+			}
+		}
+		if (list.Count == 0)
+		{
+			return "";
+		}
+		list.Sort(CompareMaster);
+		return list[0].PropertyId.Trim();
+	}
+
+	internal static List<(string A, string B)> PairsWithin(IReadOnlyList<string> ids)
+	{
+		List<(string, string)> pairs = new List<(string, string)>();
+		if (ids == null)
+		{
+			return pairs;
+		}
+		for (int i = 0; i < ids.Count; i++)
+		{
+			for (int j = i + 1; j < ids.Count; j++)
+			{
+				if (!string.IsNullOrWhiteSpace(ids[i]) && !string.IsNullOrWhiteSpace(ids[j]))
+				{
+					pairs.Add((ids[i].Trim(), ids[j].Trim()));
+				}
+			}
+		}
+		return pairs;
+	}
+
+	/// <summary>Paires du groupe qui touchent au moins un bien coché.</summary>
+	internal static List<(string A, string B)> PairsTouching(IReadOnlyList<string> groupIds, IReadOnlyList<string> selected)
+	{
+		HashSet<string> picked = new HashSet<string>(selected ?? Array.Empty<string>(), StringComparer.Ordinal);
+		List<(string, string)> pairs = new List<(string, string)>();
+		if (groupIds == null)
+		{
+			return pairs;
+		}
+		for (int i = 0; i < groupIds.Count; i++)
+		{
+			for (int j = i + 1; j < groupIds.Count; j++)
+			{
+				string a = groupIds[i]?.Trim();
+				string b = groupIds[j]?.Trim();
+				if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b))
+				{
+					continue;
+				}
+				if (picked.Contains(a) || picked.Contains(b))
+				{
+					pairs.Add((a, b));
+				}
+			}
+		}
+		return pairs;
+	}
+
+	internal static List<string> ExceptIds(IReadOnlyList<string> groupIds, IReadOnlyList<string> removed)
+	{
+		HashSet<string> drop = new HashSet<string>(removed ?? Array.Empty<string>(), StringComparer.Ordinal);
+		List<string> remaining = new List<string>();
+		if (groupIds == null)
+		{
+			return remaining;
+		}
+		foreach (string id in groupIds)
+		{
+			string trimmed = id?.Trim();
+			if (!string.IsNullOrEmpty(trimmed) && !drop.Contains(trimmed))
+			{
+				remaining.Add(trimmed);
+			}
+		}
+		return remaining;
+	}
+
 	internal static string GroupKeyFor(IEnumerable<string> propertyIds)
 	{
 		string joined = string.Join("|", (propertyIds ?? Array.Empty<string>())
