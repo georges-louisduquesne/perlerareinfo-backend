@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using ApiPerleRare.Application.BiensNonVus;
 using ApiPerleRare.Application.Contacts;
 using Microsoft.Extensions.Caching.Memory;
@@ -86,9 +87,40 @@ public class BiensNonVusCountTests
 	}
 
 	[Fact]
-	public void Cache_ttl_covers_one_topbar_poll()
+	public void Cache_ttl_covers_several_topbar_polls()
 	{
-		Assert.InRange(BiensNonVusCount.CacheTtl.TotalSeconds, 30, 60);
+		Assert.Equal(TimeSpan.FromMinutes(3), BiensNonVusCount.CacheTtl);
+	}
+
+	[Fact]
+	public async Task Concurrent_calls_for_the_same_login_compute_once()
+	{
+		using MemoryCache cache = new MemoryCache(new MemoryCacheOptions());
+		int calls = 0;
+		using ManualResetEventSlim entered = new ManualResetEventSlim(false);
+		using ManualResetEventSlim release = new ManualResetEventSlim(false);
+		NonVusSnapshot Compute()
+		{
+			Interlocked.Increment(ref calls);
+			entered.Set();
+			Assert.True(release.Wait(TimeSpan.FromSeconds(5)));
+			return Snap(9L);
+		}
+		Task<NonVusSnapshot>[] tasks = new Task<NonVusSnapshot>[8];
+		for (int i = 0; i < tasks.Length; i++)
+		{
+			tasks[i] = Task.Run(() => BiensNonVusCount.GetOrCompute(cache, "flight", Compute));
+		}
+		Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+		Thread.Sleep(150);
+		release.Set();
+		NonVusSnapshot[] results = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(5));
+		Assert.Equal(1, Volatile.Read(ref calls));
+		foreach (NonVusSnapshot result in results)
+		{
+			Assert.Equal(9L, result.Total);
+		}
+		Assert.Equal(9L, BiensNonVusCount.GetOrCompute(cache, "flight", () => Snap(1L)).Total);
 	}
 
 	[Fact]

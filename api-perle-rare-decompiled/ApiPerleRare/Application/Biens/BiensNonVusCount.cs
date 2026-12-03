@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
+using System.Threading;
 using ApiPerleRare.Helpers;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -19,7 +21,14 @@ namespace ApiPerleRare.Application.BiensNonVus;
 /// </summary>
 internal static class BiensNonVusCount
 {
-	internal static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(45);
+	/// <summary>
+	/// La barre du haut interroge toutes les 30 s, souvent depuis plusieurs onglets.
+	/// Trois minutes évitent de relancer le SQL à chaque poll ; un seul vol par login
+	/// empêche ces onglets de lancer la requête en parallèle.
+	/// </summary>
+	internal static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(3);
+
+	private static readonly ConcurrentDictionary<string, Lazy<NonVusSnapshot>> InFlight = new();
 
 	private static readonly string[] RoleColumns =
 	{
@@ -57,9 +66,25 @@ internal static class BiensNonVusCount
 		{
 			return cached;
 		}
-		NonVusSnapshot value = compute();
-		cache.Set(key, value, ttl);
-		return value;
+		Lazy<NonVusSnapshot> created = new Lazy<NonVusSnapshot>(() =>
+		{
+			if (cache.TryGetValue(key, out NonVusSnapshot ready))
+			{
+				return ready;
+			}
+			NonVusSnapshot value = compute();
+			cache.Set(key, value, ttl);
+			return value;
+		}, LazyThreadSafetyMode.ExecutionAndPublication);
+		Lazy<NonVusSnapshot> flight = InFlight.GetOrAdd(key, created);
+		try
+		{
+			return flight.Value;
+		}
+		finally
+		{
+			InFlight.TryRemove(new KeyValuePair<string, Lazy<NonVusSnapshot>>(key, flight));
+		}
 	}
 
 	internal static long Sum(IEnumerable<BienNonVuClient> clients)
