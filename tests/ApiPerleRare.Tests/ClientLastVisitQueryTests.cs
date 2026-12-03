@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using ApiPerleRare.Application.Catalog;
 using ApiPerleRare.Application.Events;
 using ApiPerleRare.Models;
@@ -34,12 +35,13 @@ public class ClientLastVisitQueryTests
 			Take = 10,
 			Where = "eTexte ne ''"
 		}));
-		Assert.False(ClientLastVisitQuery.SkipsFullHistoryCount(new EntityQuery
+		EntityQuery paged = new EntityQuery
 		{
 			OrderBy = "eDate desc",
-			Take = 10,
-			Skip = 10
-		}));
+			Take = 10
+		};
+		typeof(EntityQuery).GetProperty(nameof(EntityQuery.Skip))!.SetValue(paged, 10);
+		Assert.False(ClientLastVisitQuery.SkipsFullHistoryCount(paged));
 		Assert.False(ClientLastVisitQuery.SkipsFullHistoryCount(new EntityQuery
 		{
 			OrderBy = "eDate asc",
