@@ -26,4 +26,14 @@ public class HomePageLoadBreakdownTests
 		Assert.Contains("encaissements", summary);
 		Assert.Contains("candidats", summary);
 	}
+
+	[Fact]
+	public void FormatSummary_names_the_slowest_http_call()
+	{
+		string json = "{\"v\":1,\"admin\":false,\"slowestTab\":1,\"slowestTabMs\":1200,\"slowestCall\":\"annonces:1\",\"slowestCallMs\":1800}";
+		string summary = HomePageLoadBreakdown.FormatSummary(json);
+		Assert.Contains("clients actifs", summary);
+		Assert.Contains("annonces non lues", summary);
+		Assert.Contains("1,8 s", summary);
+	}
 }

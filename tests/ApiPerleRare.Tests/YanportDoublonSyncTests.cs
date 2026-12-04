@@ -32,6 +32,9 @@ public class YanportDoublonSyncTests
 		Assert.True(YanportDoublonSync.Due(null, atWindow));
 		Assert.True(YanportDoublonSync.Due(20261121, atWindow));
 		Assert.False(YanportDoublonSync.Due(20261122, atWindow));
+
+		// 07:00 UTC = 08:00 Paris -> pas de démarrage en journée
+		Assert.False(YanportDoublonSync.Due(null, new DateTime(2026, 11, 22, 7, 0, 0, DateTimeKind.Utc)));
 	}
 
 	[Fact]

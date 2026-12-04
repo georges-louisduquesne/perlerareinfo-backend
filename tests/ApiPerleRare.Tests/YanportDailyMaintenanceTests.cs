@@ -32,6 +32,8 @@ public class YanportDailyMaintenanceTests
 		Assert.False(YanportDailyMaintenance.Due(20261122, new DateTime(2026, 11, 22, 12, 0, 0, DateTimeKind.Utc)));
 		// Lendemain 04:00 Paris -> dû
 		Assert.True(YanportDailyMaintenance.Due(20261122, new DateTime(2026, 11, 23, 3, 0, 0, DateTimeKind.Utc)));
+		// 07:00 UTC = 08:00 Paris -> pas de démarrage en journée, même si le lot du jour n'a pas tourné
+		Assert.False(YanportDailyMaintenance.Due(null, new DateTime(2026, 11, 22, 7, 0, 0, DateTimeKind.Utc)));
 	}
 
 	[Fact]

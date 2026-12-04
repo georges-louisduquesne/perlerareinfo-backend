@@ -69,12 +69,42 @@ public static class HomePageLoadBreakdown
 			{
 				parts.Add($"Bloc candidats {FormatMsShort(candidatMs)}");
 			}
+			if (root.TryGetProperty("slowestCall", out JsonElement callEl)
+				&& root.TryGetProperty("slowestCallMs", out JsonElement callMsEl)
+				&& callEl.ValueKind == JsonValueKind.String
+				&& callMsEl.TryGetInt32(out int callMs))
+			{
+				parts.Add($"Appel le plus long : {CallLabel(callEl.GetString())} ({FormatMsShort(callMs)})");
+			}
 			return string.Join(" · ", parts);
 		}
 		catch (JsonException)
 		{
 			return "";
 		}
+	}
+
+	private static string CallLabel(string key)
+	{
+		return key switch
+		{
+			"contacts:0" => "liste prospects",
+			"contacts:1" => "liste clients",
+			"annonces:1" => "annonces non lues",
+			"taches:2" => "alertes prospects",
+			"taches:3" => "alertes clients",
+			"evenements:4" => "rdv prospect",
+			"evenements:5" => "visites prévues",
+			"evenements:6" => "dernières visites",
+			"evenements:7" => "transactions",
+			"evenements:8" => "offres",
+			"evenements:9" => "encaissements",
+			"candidats:people" => "fiches candidats",
+			"candidats:tasks" => "tâches candidats",
+			"candidats:events" => "rdv candidats",
+			"candidats:types" => "types candidats",
+			_ => string.IsNullOrWhiteSpace(key) ? "appel" : key,
+		};
 	}
 
 	private static string TabLabel(int tab)

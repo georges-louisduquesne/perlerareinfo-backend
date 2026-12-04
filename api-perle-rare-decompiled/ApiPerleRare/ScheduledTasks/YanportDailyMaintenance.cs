@@ -81,10 +81,11 @@ internal static class YanportDailyMaintenance
 		return YanportGhostCleanup.DayKey(utc);
 	}
 
+	/// <summary>Entre 4 h et 8 h heure de Paris. Un redémarrage en journée n'enchaîne pas le lot.</summary>
 	internal static bool Due(int? lastDay, DateTime utc)
 	{
 		DateTime paris = ToParisTime(utc);
-		if (paris.Hour < RunHourParis)
+		if (paris.Hour < RunHourParis || paris.Hour >= YanportGhostCleanup.OfficeStartHourParis)
 		{
 			return false;
 		}

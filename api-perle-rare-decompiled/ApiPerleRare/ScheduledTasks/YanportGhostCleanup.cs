@@ -21,6 +21,9 @@ internal static class YanportGhostCleanup
 
 	internal const int RunHourParis = 4;
 
+	/// <summary>À partir de cette heure, le lot ne démarre plus : il attend le lendemain matin.</summary>
+	internal const int OfficeStartHourParis = 8;
+
 	internal const int BatchSize = 150;
 
 	internal const int GracePeriodHours = 48;
@@ -89,11 +92,11 @@ internal static class YanportGhostCleanup
 		return paris.Year * 10000 + paris.Month * 100 + paris.Day;
 	}
 
-	/// <summary>Une fois par jour calendaire de Paris, à partir de 4 h.</summary>
+	/// <summary>Une fois par jour, entre 4 h et 8 h heure de Paris. Après 8 h le lot attend le lendemain pour ne pas démarrer pendant les heures de bureau.</summary>
 	internal static bool Due(int? lastDay, DateTime utc)
 	{
 		DateTime paris = ToParisTime(utc);
-		if (paris.Hour < RunHourParis)
+		if (paris.Hour < RunHourParis || paris.Hour >= OfficeStartHourParis)
 		{
 			return false;
 		}

@@ -82,6 +82,20 @@ public class ContactsRecherchesController : ControllerBase
 	}
 
 	[HttpGet]
+	[Route("AccueilAnnoncesNonLues")]
+	public async Task<ActionResult<IEnumerable<AccueilAnnonceNonLueRow>>> GetAccueilAnnoncesNonLues([FromQuery] string where = null)
+	{
+		try
+		{
+			return await _listAccueil.ExecuteAnnoncesNonLues(where, _userSessionService.Filter, this.GetUserLogin());
+		}
+		catch (Exception ex)
+		{
+			return BadRequest(ex.ToString());
+		}
+	}
+
+	[HttpGet]
 	[Route("/api/ContactsRecherchesCount")]
 	[Route("Count")]
 	public async Task<ActionResult<int>> GetContactsRechercheCount([FromQuery] string where = null)

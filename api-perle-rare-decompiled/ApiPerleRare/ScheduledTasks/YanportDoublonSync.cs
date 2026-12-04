@@ -80,11 +80,11 @@ internal static class YanportDoublonSync
 		return YanportGhostCleanup.DayKey(utc);
 	}
 
-	/// <summary>Une fois par jour calendaire de Paris, à partir de 5 h (après le Lot 1 à 4 h).</summary>
+	/// <summary>Une fois par jour, entre 5 h et 8 h heure de Paris (après le Lot 1 à 4 h). Après 8 h le lot attend le lendemain.</summary>
 	internal static bool Due(int? lastDay, DateTime utc)
 	{
 		DateTime paris = ToParisTime(utc);
-		if (paris.Hour < RunHourParis)
+		if (paris.Hour < RunHourParis || paris.Hour >= YanportGhostCleanup.OfficeStartHourParis)
 		{
 			return false;
 		}

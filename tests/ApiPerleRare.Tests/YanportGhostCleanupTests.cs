@@ -36,6 +36,9 @@ public class YanportGhostCleanupTests
 		DateTime nextDay = new DateTime(2026, 11, 23, 3, 15, 0, DateTimeKind.Utc);
 		Assert.True(YanportGhostCleanup.Due(20261122, nextDay));
 		Assert.Equal(20261123, YanportGhostCleanup.DayKey(nextDay));
+
+		// 07:00 UTC = 08:00 Paris -> heures de bureau, pas de démarrage
+		Assert.False(YanportGhostCleanup.Due(null, new DateTime(2026, 11, 22, 7, 0, 0, DateTimeKind.Utc)));
 	}
 
 	[Fact]

@@ -47,8 +47,11 @@ public class BiensNonVusCountTests
 
 		string accueilSql = ListContactsRechercheAccueilUseCase.BuildAnnoncesStatsSql("101,102");
 		Assert.Contains("COUNT(DISTINCT CASE WHEN pc.PC_Vu = 0 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS nonlus", accueilSql);
-		Assert.Contains("COUNT(DISTINCT CASE WHEN pc.PC_Vu = 1 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS lus", accueilSql);
-		Assert.Contains("COUNT(DISTINCT COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId)) AS total", accueilSql);
+		Assert.Contains("MIN(p.P_DateCreation) AS max_aff", accueilSql);
+		Assert.DoesNotContain(" AS lus", accueilSql);
+		Assert.DoesNotContain(" AS total", accueilSql);
+		Assert.DoesNotContain(" AS demi", accueilSql);
+		Assert.DoesNotContain(" AS complete", accueilSql);
 		Assert.Contains("p.P_DateFin IS NULL AND pc.PC_Actif=1", accueilSql);
 	}
 

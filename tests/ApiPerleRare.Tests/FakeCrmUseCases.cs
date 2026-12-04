@@ -72,6 +72,11 @@ internal sealed class FakeListContactsRechercheAccueilUseCase : IListContactsRec
 			}
 		});
 	}
+
+	public Task<List<AccueilAnnonceNonLueRow>> ExecuteAnnoncesNonLues(string where, bool applyFilter, string userLogin)
+	{
+		return Task.FromResult(new List<AccueilAnnonceNonLueRow>());
+	}
 }
 
 internal sealed class FakeCountContactsRechercheUseCase : ICountContactsRechercheUseCase

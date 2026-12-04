@@ -8,6 +8,7 @@ using ApiPerleRare.Controllers;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace ApiPerleRare.Application.Contacts;
 
@@ -17,14 +18,22 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 
 	private readonly IListContactsRechercheExUseCase _listEx;
 
-	public ListContactsRechercheAccueilUseCase(IApplicationDbContext context, IListContactsRechercheExUseCase listEx)
+	private readonly IMemoryCache _cache;
+
+	public ListContactsRechercheAccueilUseCase(IApplicationDbContext context, IListContactsRechercheExUseCase listEx, IMemoryCache cache)
 	{
 		_context = context;
 		_listEx = listEx;
+		_cache = cache;
 	}
 
 	public async Task<List<ContactsRechercheAccueil>> Execute(string where, string orderby, int skip, int take, int withAnnonces, int withTaches, bool applyFilter, string userLogin)
 	{
+		string cacheKey = AccueilListCache.ListKey(userLogin, applyFilter, where, orderby, skip, take, withAnnonces, withTaches);
+		if (_cache.TryGetValue(cacheKey, out List<ContactsRechercheAccueil> cached))
+		{
+			return cached;
+		}
 		ContactsRechercheEx[] res = (await _listEx.Execute(null, where, orderby, skip, take, applyFilter, userLogin, leanForAccueil: true)).ToArray();
 		List<ContactsRechercheAccueil> resa = new List<ContactsRechercheAccueil>(res.Length);
 		Dictionary<uint, ContactsRechercheAccueil> byId = new Dictionary<uint, ContactsRechercheAccueil>(res.Length);
@@ -37,6 +46,7 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		}
 		if (resa.Count == 0)
 		{
+			_cache.Set(cacheKey, resa, AccueilListCache.Ttl);
 			return resa;
 		}
 		// Do not dispose: connection is owned by the EF context.
@@ -48,6 +58,7 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		await FillDoubleCoche(c, resa);
 		if (withAnnonces <= 0 && withTaches <= 0)
 		{
+			_cache.Set(cacheKey, resa, AccueilListCache.Ttl);
 			return resa;
 		}
 		if (withAnnonces > 0)
@@ -58,7 +69,33 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		{
 			await FillTachesStats(c, resa, byId, applyFilter, userLogin);
 		}
+		_cache.Set(cacheKey, resa, AccueilListCache.Ttl);
 		return resa;
+	}
+
+	public async Task<List<AccueilAnnonceNonLueRow>> ExecuteAnnoncesNonLues(string where, bool applyFilter, string userLogin)
+	{
+		string cacheKey = AccueilListCache.AnnoncesKey(userLogin, applyFilter, where);
+		if (_cache.TryGetValue(cacheKey, out List<AccueilAnnonceNonLueRow> cached))
+		{
+			return cached;
+		}
+		ContactsRechercheEx[] res = (await _listEx.Execute(null, where, null, 0, 0, applyFilter, userLogin, leanForAccueil: true)).ToArray();
+		List<AccueilAnnonceNonLueRow> rows = new List<AccueilAnnonceNonLueRow>();
+		if (res.Length == 0)
+		{
+			_cache.Set(cacheKey, rows, AccueilListCache.Ttl);
+			return rows;
+		}
+		DbConnection c = _context.Database.GetDbConnection();
+		if (c.State != System.Data.ConnectionState.Open)
+		{
+			await c.OpenAsync();
+		}
+		string ids = string.Join(",", res.Select((ContactsRechercheEx x) => x.CRefContact));
+		rows = await ReadAnnoncesNonLues(c, ids);
+		_cache.Set(cacheKey, rows, AccueilListCache.Ttl);
+		return rows;
 	}
 
 	private static async Task FillDoubleCoche(DbConnection c, List<ContactsRechercheAccueil> resa)
@@ -78,20 +115,47 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		ClientDoubleCoche.Apply(resa, closing);
 	}
 
+	/// <summary>
+	/// L'accueil n'affiche que le nombre de non lues (et conserve la date).
+	/// Les compteurs lus / demi / étoile / total restent à 0 : cinq DISTINCT sur le même regroupement dominaient l'appel.
+	/// </summary>
 	internal static string BuildAnnoncesStatsSql(string ids)
 	{
 		return $@"
 SELECT pc.PC_RefContact,
   COUNT(DISTINCT CASE WHEN pc.PC_Vu = 0 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS nonlus,
-  MIN(p.P_DateCreation) AS max_aff,
-  COUNT(DISTINCT CASE WHEN pc.PC_Vu = 1 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS lus,
-  COUNT(DISTINCT CASE WHEN pc.PC_Rate = 1 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS demi,
-  COUNT(DISTINCT CASE WHEN pc.PC_Rate = 2 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS complete,
-  COUNT(DISTINCT COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId)) AS total
+  MIN(p.P_DateCreation) AS max_aff
 FROM property_contact pc
 INNER JOIN property p ON pc.PC_PropertyId=p.P_PropertyId
 WHERE pc.PC_RefContact IN ({ids}) AND p.P_DateFin IS NULL AND pc.PC_Actif=1
 GROUP BY pc.PC_RefContact";
+	}
+
+	private static async Task<List<AccueilAnnonceNonLueRow>> ReadAnnoncesNonLues(DbConnection c, string ids)
+	{
+		List<AccueilAnnonceNonLueRow> rows = new List<AccueilAnnonceNonLueRow>();
+		await using DbCommand cmd = c.CreateCommand();
+		cmd.CommandText = BuildAnnoncesStatsSql(ids);
+		await using DbDataReader reader = await cmd.ExecuteReaderAsync();
+		while (await reader.ReadAsync())
+		{
+			if (reader.IsDBNull(1))
+			{
+				continue;
+			}
+			int nb = reader.GetInt32(1);
+			if (nb <= 0)
+			{
+				continue;
+			}
+			rows.Add(new AccueilAnnonceNonLueRow
+			{
+				CRefContact = Convert.ToUInt32(reader.GetValue(0)),
+				Nb = nb,
+				Date = reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+			});
+		}
+		return rows;
 	}
 
 	private static async Task FillAnnoncesStats(DbConnection c, List<ContactsRechercheAccueil> resa, Dictionary<uint, ContactsRechercheAccueil> byId)
@@ -116,18 +180,6 @@ GROUP BY pc.PC_RefContact";
 			{
 				DateTime? annoncesNonLuesDate = (cra._BiensNonLuesDate = reader.GetDateTime(2));
 				cra._AnnoncesNonLuesDate = annoncesNonLuesDate;
-			}
-			if (!reader.IsDBNull(3))
-			{
-				cra._NbBiensLus = reader.GetInt32(3);
-			}
-			if (!reader.IsDBNull(4))
-			{
-				cra._NbBiensDemiEtoile = reader.GetInt32(4);
-			}
-			if (!reader.IsDBNull(5))
-			{
-				cra._NbBiensEtoile = reader.GetInt32(5);
 			}
 		}
 	}
