@@ -14,6 +14,7 @@ using ApiPerleRare.Application.Doublons;
 using ApiPerleRare.Application.Events;
 using ApiPerleRare.Application.Exchange;
 using ApiPerleRare.Application.Files;
+using ApiPerleRare.Application.Mail;
 using ApiPerleRare.Application.Formation;
 using ApiPerleRare.Application.Reseaux;
 using ApiPerleRare.Application.Search;
@@ -241,6 +242,7 @@ public class Startup
 		services.AddScoped<IFindAppointmentByEvenementUseCase, FindAppointmentByEvenementUseCase>();
 		services.AddScoped<IDeleteAppointmentByEvenementUseCase, DeleteAppointmentByEvenementUseCase>();
 		services.AddScoped<IAnnuairePartenairesStore, AnnuairePartenairesStore>();
+		services.AddScoped<IMailOutbox, MailOutbox>();
 		services.AddScoped<ISearchUseCase, SearchUseCase>();
 		services.AddScoped<ITestService, TestService>();
 		services.AddScoped<ISearchService, SearchService>();
@@ -278,6 +280,7 @@ public class Startup
 			{
 				services.AddHostedService<TransactionEventMailHostedService>();
 			}
+			services.AddHostedService<MailOutboxHostedService>();
 			if (RecrawlStockMail.Enabled(Environment.GetEnvironmentVariable(RecrawlStockMail.EnvVar)))
 			{
 				services.AddHostedService<RecrawlStockMailHostedService>();

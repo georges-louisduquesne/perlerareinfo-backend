@@ -1,8 +1,9 @@
 using System.Threading.Tasks;
+using ApiPerleRare.Application.Abstractions;
+using ApiPerleRare.Application.Mail;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
 using Microsoft.EntityFrameworkCore;
-using ApiPerleRare.Application.Abstractions;
 
 namespace ApiPerleRare.Application.Contacts;
 
@@ -10,9 +11,12 @@ public sealed class CreateContactsRechercheUseCase : ICreateContactsRechercheUse
 {
 	private readonly IApplicationDbContext _context;
 
-	public CreateContactsRechercheUseCase(IApplicationDbContext context)
+	private readonly IMailOutbox _mailOutbox;
+
+	public CreateContactsRechercheUseCase(IApplicationDbContext context, IMailOutbox mailOutbox)
 	{
 		_context = context;
+		_mailOutbox = mailOutbox;
 		ContactsRecherchePhpConfig.EnsureRegistered();
 	}
 
@@ -89,8 +93,11 @@ public sealed class CreateContactsRechercheUseCase : ICreateContactsRechercheUse
 			contactsRecherche.CTags = "";
 		}
 		EFHelper<ContactsRecherche>.ConvertPhpSerializedToPhp(ncr);
+		await using Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx = await _context.Database.BeginTransactionAsync();
 		_context.ContactsRecherche.Add(ncr);
 		await _context.SaveChangesAsync();
+		await _mailOutbox.EnqueueProspectAsync(ncr);
+		await tx.CommitAsync();
 		return ncr;
 	}
 }

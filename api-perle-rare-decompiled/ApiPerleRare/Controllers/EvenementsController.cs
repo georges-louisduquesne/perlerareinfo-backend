@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Catalog;
 using ApiPerleRare.Application.Events;
+using ApiPerleRare.Application.Mail;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -41,6 +42,8 @@ public class EvenementsController : ControllerBase
 
 	private readonly IListConseillerMissionsUseCase _conseillerMissions;
 
+	private readonly IMailOutbox _mailOutbox;
+
 	public EvenementsController(
 		ApplicationDbContext context,
 		IUserSessionService userSessionService,
@@ -52,7 +55,8 @@ public class EvenementsController : ControllerBase
 		ICountEvenementsUseCase countEvenements,
 		IListContactEvenementsUseCase contactEvenements,
 		IListOffresEnCoursUseCase offresEnCours,
-		IListConseillerMissionsUseCase conseillerMissions)
+		IListConseillerMissionsUseCase conseillerMissions,
+		IMailOutbox mailOutbox)
 	{
 		_context = context;
 		_userSessionService = userSessionService;
@@ -65,6 +69,7 @@ public class EvenementsController : ControllerBase
 		_contactEvenements = contactEvenements;
 		_offresEnCours = offresEnCours;
 		_conseillerMissions = conseillerMissions;
+		_mailOutbox = mailOutbox;
 	}
 
 	[HttpGet]
@@ -290,8 +295,11 @@ public class EvenementsController : ControllerBase
 			{
 				evenements.EDateCreation = DateTime.Now;
 			}
+			await using Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx = await _context.Database.BeginTransactionAsync(HttpContext.RequestAborted);
 			_context.Evenements.Add(evenements);
-			await _context.SaveChangesAsync();
+			await _context.SaveChangesAsync(HttpContext.RequestAborted);
+			await _mailOutbox.EnqueueEventAsync(evenements);
+			await tx.CommitAsync(HttpContext.RequestAborted);
 			await EventPropertyLinkPropagation.ApplyAsync(_context, evenements.ERefEvenement, HttpContext.RequestAborted);
 			return CreatedAtAction("GetEvenements", new
 			{
