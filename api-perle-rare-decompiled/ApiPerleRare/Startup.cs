@@ -8,6 +8,7 @@ using ApiPerleRare.Application.Annuaire;
 using ApiPerleRare.Application.Annonces;
 using ApiPerleRare.Application.Authentication;
 using ApiPerleRare.Application.Catalog;
+using ApiPerleRare.Application.Connectors;
 using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Application.Disponibilites;
 using ApiPerleRare.Application.Doublons;
@@ -20,6 +21,7 @@ using ApiPerleRare.Application.Reseaux;
 using ApiPerleRare.Application.Search;
 using ApiPerleRare.Application.Tasks;
 using ApiPerleRare.Helpers;
+using ApiPerleRare.Infrastructure.Connectors;
 using ApiPerleRare.Infrastructure.Files;
 using ApiPerleRare.Infrastructure.Formation;
 using ApiPerleRare.Infrastructure.Mail;
@@ -315,6 +317,13 @@ public class Startup
 		services.AddScoped<IFormationStore, MariaDbFormationStore>();
 		services.AddSingleton<IWebSiteService, WebSiteService>();
 		services.AddSingleton<ILocalhostMailService, LocalhostMailService>();
+		services.AddHttpClient(ConnectorTransport.HttpClientName, client =>
+		{
+			client.Timeout = TimeSpan.FromSeconds(8);
+			client.DefaultRequestHeaders.UserAgent.ParseAdd("PerleRare-Admin/1");
+		});
+		services.AddSingleton<IConnectorTransport, ConnectorTransport>();
+		services.AddSingleton<IConnectorHealth, ConnectorHealthService>();
 	}
 
 	public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
