@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -20,6 +21,38 @@ public class PropertyController : QueryEntitiesController<Property>
 		: base(query)
 	{
 		_context = context;
+	}
+
+	/// <summary>
+	/// Points des biens actuellement sur le marché dans un cadrage serré.
+	/// La liste <c>GET /api/Property</c> ne change pas.
+	/// </summary>
+	[HttpGet("sur-le-marche")]
+	public async Task<ActionResult<List<PropertyMarchePoint>>> GetSurLeMarche(
+		[FromQuery] double south,
+		[FromQuery] double west,
+		[FromQuery] double north,
+		[FromQuery] double east)
+	{
+		if (!PropertyMarcheLogic.TryWindow(south, west, north, east, out string error))
+		{
+			return BadRequest(new { errors = error });
+		}
+		DateTime onMarketBefore = PropertyMarcheLogic.OnMarketBefore;
+		List<PropertyMarchePoint> rows = await _context.Property.AsNoTracking()
+			.Where((Property p) => p.PAdresseLat.HasValue && p.PAdresseLon.HasValue
+				&& p.PAdresseLat.Value >= south && p.PAdresseLat.Value <= north
+				&& p.PAdresseLon.Value >= west && p.PAdresseLon.Value <= east
+				&& (p.PDateFin == null || p.PDateFin < onMarketBefore))
+			.OrderBy((Property p) => p.PPropertyId)
+			.Select((Property p) => new PropertyMarchePoint
+			{
+				Lat = p.PAdresseLat.Value,
+				Lon = p.PAdresseLon.Value
+			})
+			.Take(PropertyMarcheLogic.QueryTake)
+			.ToListAsync();
+		return PropertyMarcheLogic.DistinctPoints(rows);
 	}
 
 	[HttpGet("{id}")]
