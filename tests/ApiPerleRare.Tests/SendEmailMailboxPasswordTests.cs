@@ -209,5 +209,15 @@ public class SendEmailMailboxPasswordTests
 			}
 			throw new Exception("Aucun conseiller pour cette adresse");
 		}
+
+		public ConseillerMailbox FindByEmail(string email)
+		{
+			return null;
+		}
+
+		public ConseillerMailbox FindByDisplayName(string displayName)
+		{
+			return null;
+		}
 	}
 }

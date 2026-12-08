@@ -245,7 +245,128 @@ internal class PRExchangeService : IExchangeService
 			events.AddRange(ReadSalonFreeBusy(service, room, email, windowStart, windowEnd));
 		}
 		events.Sort((SalonCalendarEvent a, SalonCalendarEvent b) => a.Start.CompareTo(b.Start));
+		TryAttachRoomSubjects(service, windowStart, windowEnd, events);
 		return events;
+	}
+
+	/// <summary>
+	/// Le free/busy d’un salon renvoie souvent « Prénom Nom (Perle Rare) ».
+	/// L’exemplaire du calendrier de la salle, s’il est lisible, porte le vrai sujet et l’organisateur.
+	/// </summary>
+	private void TryAttachRoomSubjects(ExchangeService callerService, DateTime start, DateTime end, List<SalonCalendarEvent> events)
+	{
+		if (events == null || events.Count == 0)
+		{
+			return;
+		}
+		ExchangeService serviceAccount = null;
+		foreach ((string room, string email) in SalonRooms)
+		{
+			List<SalonCalendarEvent> roomEvents = events.Where((SalonCalendarEvent ev) => ev.Room == room && SalonCalendarDisplay.IsPersonLabel(ev.Subject) && string.IsNullOrWhiteSpace(ev.Title)).ToList();
+			if (roomEvents.Count == 0)
+			{
+				continue;
+			}
+			List<RoomCalendarHit> items = ReadRoomCalendar(callerService, email, start, end);
+			if (items.Count == 0)
+			{
+				if (serviceAccount == null && !string.IsNullOrWhiteSpace(_ecs?.Username))
+				{
+					try
+					{
+						serviceAccount = GetExchangeService();
+					}
+					catch (Exception)
+					{
+						serviceAccount = null;
+					}
+				}
+				if (serviceAccount != null && !object.ReferenceEquals(serviceAccount, callerService))
+				{
+					items = ReadRoomCalendar(serviceAccount, email, start, end);
+				}
+			}
+			foreach (SalonCalendarEvent ev in roomEvents)
+			{
+				RoomCalendarHit match = items.FirstOrDefault((RoomCalendarHit item) => SameSalonSlot(item.Start, item.End, ev.Start, ev.End));
+				if (match == null)
+				{
+					continue;
+				}
+				if (string.IsNullOrWhiteSpace(ev.OrganizerEmail))
+				{
+					ev.OrganizerEmail = match.OrganizerEmail;
+				}
+				if (string.IsNullOrWhiteSpace(ev.OrganizerName))
+				{
+					ev.OrganizerName = match.OrganizerName;
+				}
+				string title = SalonCalendarDisplay.CleanMeetingTitle(ev.Subject, match.Subject);
+				if (title.Length > 0)
+				{
+					ev.Title = title;
+				}
+			}
+		}
+	}
+
+	private List<RoomCalendarHit> ReadRoomCalendar(ExchangeService service, string email, DateTime start, DateTime end)
+	{
+		List<RoomCalendarHit> list = new List<RoomCalendarHit>();
+		if (service == null || string.IsNullOrWhiteSpace(email))
+		{
+			return list;
+		}
+		try
+		{
+			FolderId calendarId = new FolderId(WellKnownFolderName.Calendar, new Mailbox(email.Trim()));
+			CalendarFolder calendar = CalendarFolder.Bind(service, calendarId, new PropertySet(BasePropertySet.IdOnly)).Result;
+			CalendarView view = new CalendarView(start, end, 200);
+			view.PropertySet = new PropertySet(BasePropertySet.IdOnly, ItemSchema.Subject, AppointmentSchema.Start, AppointmentSchema.End, AppointmentSchema.Organizer);
+			FindItemsResults<Appointment> found = calendar.FindAppointments(view).Result;
+			foreach (Appointment appointment in found)
+			{
+				string organizerAddress = appointment.Organizer?.Address;
+				string organizerName = appointment.Organizer?.Name;
+				string smtp = ExchangeOrganizerIdentity.SmtpOrEmpty(organizerAddress);
+				if (smtp.Length == 0)
+				{
+					smtp = ExchangeOrganizerIdentity.SmtpOrEmpty(organizerName);
+				}
+				list.Add(new RoomCalendarHit
+				{
+					Subject = appointment.Subject,
+					Start = AsWallClock(appointment.Start),
+					End = AsWallClock(appointment.End),
+					OrganizerEmail = smtp,
+					OrganizerName = ExchangeOrganizerIdentity.IsLegacyDn(organizerName) ? string.Empty : (organizerName ?? string.Empty).Trim()
+				});
+			}
+		}
+		catch (Exception)
+		{
+			return new List<RoomCalendarHit>();
+		}
+		return list;
+	}
+
+	private static bool SameSalonSlot(DateTime start, DateTime end, DateTime otherStart, DateTime otherEnd)
+	{
+		return Math.Abs((start - otherStart).TotalMinutes) <= 2
+			&& Math.Abs((end - otherEnd).TotalMinutes) <= 2;
+	}
+
+	private sealed class RoomCalendarHit
+	{
+		public string Subject { get; set; }
+
+		public DateTime Start { get; set; }
+
+		public DateTime End { get; set; }
+
+		public string OrganizerEmail { get; set; }
+
+		public string OrganizerName { get; set; }
 	}
 
 	private List<SalonCalendarEvent> ReadSalonFreeBusy(ExchangeService service, string room, string email, DateTime start, DateTime end)

@@ -150,7 +150,23 @@ public sealed class GetSalonCalendarUseCase : IGetSalonCalendarUseCase
 	public System.Collections.Generic.List<SalonCalendarEvent> Execute(int conseillerId, DateTime start, DateTime end)
 	{
 		ConseillerMailbox cp = _mailboxes.GetByConseillerId(conseillerId);
-		return _exchange.GetSalonCalendar(cp.Email, cp.Password, start, end);
+		System.Collections.Generic.List<SalonCalendarEvent> events = _exchange.GetSalonCalendar(cp.Email, cp.Password, start, end);
+		try
+		{
+			SalonCalendarDisplay.ApplyTitles(
+				events,
+				start,
+				end,
+				_mailboxes.FindByEmail,
+				_mailboxes.FindByDisplayName,
+				(box, from, to) => _exchange.GetAppointments(box.Email, box.Password, from, to),
+				DateTime.UtcNow.AddSeconds(20));
+		}
+		catch (Exception)
+		{
+			// Les créneaux restent affichés même si le titre organisateur est illisible.
+		}
+		return events;
 	}
 }
 

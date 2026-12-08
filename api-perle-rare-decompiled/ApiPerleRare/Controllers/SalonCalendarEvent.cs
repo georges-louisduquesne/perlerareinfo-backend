@@ -8,6 +8,9 @@ public class SalonCalendarEvent
 
 	public string Subject { get; set; }
 
+	/// <summary>Sujet du rendez-vous chez l’organisateur. Vide quand le salon n’expose que « Prénom Nom (Perle Rare) ».</summary>
+	public string Title { get; set; }
+
 	public DateTime Start { get; set; }
 
 	public DateTime End { get; set; }
