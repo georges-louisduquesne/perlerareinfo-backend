@@ -219,6 +219,7 @@ public class ConseillersPersonnelsController : ControllerBase
 		{
 			return NotFound();
 		}
+		EncodingHelper.FixEncodingInStringProperties(cp);
 		if (!IsAdmin)
 		{
 			StripForNonAdmin(cp, cp.CpRefConseiller == this.GetUserId());
