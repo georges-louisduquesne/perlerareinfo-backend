@@ -70,6 +70,8 @@ internal sealed class ConnectorProbePlan
 	public string SuccessDetail { get; init; }
 
 	public string FailDetail { get; init; }
+
+	public string UnauthenticatedDetail { get; init; }
 }
 
 internal static class ConnectorCatalog
@@ -95,6 +97,7 @@ internal static class ConnectorCatalog
 			Tcp("exchange", "OVH Exchange", "connecteur", !string.IsNullOrWhiteSpace(exchangeHost), "Hôte absent (ConnectionStrings:Exchange)", exchangeHost, 993, "IMAP " + exchangeHost + ":993", "Port IMAP injoignable"),
 			Http("wordpress", "WordPress", "mcp", "ok", "", "https://perle-rare.com/", "", "", "perle-rare.com"),
 			Http("calcom", "Cal.com", "mcp", cal, "Clé absente (AppSettings:CalApiKey)", "https://api.cal.com/v2/me", "Authorization", Bearer(cal), "API Cal.com"),
+			Http("zapier", "Zapier", "mcp", "ok", "", "https://mcp.zapier.com/api/v1/connect", "", "", "MCP Zapier", "Compte Zapier : Cursor, Settings, Tools et MCP, Connect. E-mail et mot de passe sur mcp.zapier.com."),
 		};
 	}
 
@@ -158,6 +161,10 @@ internal static class ConnectorCatalog
 		}
 		if (statusCode == 401 || statusCode == 403)
 		{
+			if (!string.IsNullOrWhiteSpace(plan.UnauthenticatedDetail))
+			{
+				return Row(plan, "missing", plan.UnauthenticatedDetail, utcNow);
+			}
 			return Row(plan, "error", "Accès refusé", utcNow);
 		}
 		if (statusCode == 429)
@@ -195,7 +202,7 @@ internal static class ConnectorCatalog
 		};
 	}
 
-	private static ConnectorProbePlan Http(string id, string label, string kind, string secret, string missingDetail, string url, string headerName, string headerValue, string successDetail)
+	private static ConnectorProbePlan Http(string id, string label, string kind, string secret, string missingDetail, string url, string headerName, string headerValue, string successDetail, string unauthenticatedDetail = null)
 	{
 		bool configured = !string.IsNullOrWhiteSpace(secret);
 		return new ConnectorProbePlan
@@ -211,6 +218,7 @@ internal static class ConnectorCatalog
 			HeaderValue = configured ? headerValue : "",
 			SuccessDetail = successDetail,
 			FailDetail = "Injoignable",
+			UnauthenticatedDetail = unauthenticatedDetail,
 		};
 	}
 

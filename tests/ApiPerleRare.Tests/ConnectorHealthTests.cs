@@ -26,7 +26,7 @@ public class ConnectorHealthTests
 
 		IReadOnlyList<ConnectorProbePlan> plans = ConnectorCatalog.Build(config);
 		Assert.Equal(
-			"yanport,localhost,apify,donnees-publiques,brevo,typeform,exchange,wordpress,calcom",
+			"yanport,localhost,apify,donnees-publiques,brevo,typeform,exchange,wordpress,calcom,zapier",
 			string.Join(",", plans.Select((ConnectorProbePlan plan) => plan.Id)));
 		Assert.Equal("Yanport", plans[0].Label);
 		Assert.Equal("localhost", plans[1].Label);
@@ -36,6 +36,9 @@ public class ConnectorHealthTests
 		Assert.True(plans[0].Configured);
 		Assert.False(plans[5].Configured);
 		Assert.False(plans[8].Configured);
+		Assert.Equal("Zapier", plans[9].Label);
+		Assert.Equal("mcp", plans[9].Kind);
+		Assert.True(plans[9].Configured);
 		Assert.Equal("ex2.mail.ovh.net", plans[6].TcpHost);
 		Assert.Equal(993, plans[6].TcpPort);
 		Assert.Equal(25, plans[1].TcpPort);
@@ -74,6 +77,12 @@ public class ConnectorHealthTests
 		ConnectorStatusRow absent = ConnectorCatalog.InterpretHttp(missing, 500, now);
 		Assert.Equal("missing", absent.State);
 		Assert.Contains("BrevoApiKey", absent.Detail);
+
+		ConnectorProbePlan zapier = ConnectorCatalog.Build(Config(new Dictionary<string, string>())).First((ConnectorProbePlan item) => item.Id == "zapier");
+		ConnectorStatusRow zapierAnon = ConnectorCatalog.InterpretHttp(zapier, 401, now);
+		Assert.Equal("missing", zapierAnon.State);
+		Assert.Contains("mcp.zapier.com", zapierAnon.Detail);
+		Assert.Equal("connected", ConnectorCatalog.InterpretHttp(zapier, 200, now).State);
 	}
 
 	[Fact]
@@ -98,7 +107,7 @@ public class ConnectorHealthTests
 
 		ConnectorStatusReport report = await service.CheckAllAsync(CancellationToken.None);
 
-		Assert.Equal(9, report.Items.Length);
+		Assert.Equal(10, report.Items.Length);
 		Assert.Equal(2, report.ErrorCount);
 		Assert.Equal("error", report.Items.First((ConnectorStatusRow row) => row.Id == "yanport").State);
 		Assert.Equal("connected", report.Items.First((ConnectorStatusRow row) => row.Id == "localhost").State);
@@ -108,6 +117,8 @@ public class ConnectorHealthTests
 		Assert.DoesNotContain(transport.Urls, (string url) => url.Contains("typeform", StringComparison.OrdinalIgnoreCase));
 		Assert.DoesNotContain(transport.Urls, (string url) => url.Contains("cal.com", StringComparison.OrdinalIgnoreCase));
 		Assert.Contains(transport.Urls, (string url) => url.Contains("geo.api.gouv.fr", StringComparison.OrdinalIgnoreCase));
+		Assert.Contains(transport.Urls, (string url) => url.Contains("mcp.zapier.com", StringComparison.OrdinalIgnoreCase));
+		Assert.Equal("connected", report.Items.First((ConnectorStatusRow row) => row.Id == "zapier").State);
 		string json = string.Join(" ", report.Items.Select((ConnectorStatusRow row) => row.Detail));
 		Assert.DoesNotContain("yan-secret-value", json);
 		Assert.DoesNotContain("apify-secret-value", json);
