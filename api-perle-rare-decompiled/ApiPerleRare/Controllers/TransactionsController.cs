@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using ApiPerleRare.Application.Catalog;
 using ApiPerleRare.Application.Transactions;
 using ApiPerleRare.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -25,6 +26,38 @@ public class TransactionsController : ControllerBase
 	public TransactionsController(ApplicationDbContext context)
 	{
 		_context = context;
+	}
+
+	/// <summary>
+	/// Points des ventes réalisées (appartement ou maison, au moins 1 000 €) dans un cadrage serré.
+	/// <c>GET by-address</c> ne change pas.
+	/// </summary>
+	[HttpGet("ventes-realisees")]
+	public async Task<ActionResult<List<PropertyMarchePoint>>> GetVentesRealisees(
+		[FromQuery] double south,
+		[FromQuery] double west,
+		[FromQuery] double north,
+		[FromQuery] double east)
+	{
+		if (!PropertyMarcheLogic.TryWindow(south, west, north, east, out string error))
+		{
+			return BadRequest(new { errors = error });
+		}
+		List<PropertyMarchePoint> rows = await _context.Transactions.AsNoTracking()
+			.Where((TransactionImmo t) => t.TLat.HasValue && t.TLon.HasValue
+				&& t.TLat.Value >= south && t.TLat.Value <= north
+				&& t.TLon.Value >= west && t.TLon.Value <= east
+				&& t.TPrix >= TransactionVentesLogic.MinPrice
+				&& (t.TTypeBien == "Appartement" || t.TTypeBien == "Maison")
+				&& t.TNatureMutation != null && t.TNatureMutation.StartsWith("Vente"))
+			.Select((TransactionImmo t) => new PropertyMarchePoint
+			{
+				Lat = t.TLat.Value,
+				Lon = t.TLon.Value
+			})
+			.Take(PropertyMarcheLogic.QueryTake)
+			.ToListAsync();
+		return PropertyMarcheLogic.DistinctPoints(rows);
 	}
 
 	[HttpGet("by-address")]
