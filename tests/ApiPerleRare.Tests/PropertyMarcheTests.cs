@@ -20,8 +20,11 @@ public class PropertyMarcheTests
 	[Fact]
 	public void Window_rejects_an_inverted_or_oversized_frame()
 	{
+		Assert.Equal(0.08, PropertyMarcheLogic.MaxSpanDegrees);
 		Assert.True(PropertyMarcheLogic.TryWindow(48.86, 2.33, 48.87, 2.34, out string ok));
 		Assert.Equal("", ok);
+		Assert.True(PropertyMarcheLogic.TryWindow(48.86, 2.33, 48.91, 2.38, out string zoom16));
+		Assert.Equal("", zoom16);
 		Assert.False(PropertyMarcheLogic.TryWindow(48.87, 2.33, 48.86, 2.34, out string inverted));
 		Assert.Equal("Cadrage invalide.", inverted);
 		Assert.False(PropertyMarcheLogic.TryWindow(48.80, 2.30, 48.90, 2.34, out string wide));

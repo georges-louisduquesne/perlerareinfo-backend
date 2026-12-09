@@ -19,7 +19,8 @@ public static class PropertyMarcheLogic
 {
 	public static readonly DateTime OnMarketBefore = new DateTime(1000, 1, 1);
 
-	public const double MaxSpanDegrees = 0.02;
+	/// <summary>Un écran au zoom 16. Deux crans plus bas que l’ancien plafond 0,02°.</summary>
+	public const double MaxSpanDegrees = 0.08;
 
 	public const int QueryTake = 4000;
 
