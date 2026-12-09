@@ -75,6 +75,22 @@ public class DoublonCandidateHostedService : IHostedService, IDisposable
 				conn.Open();
 			}
 			DateTime paris = YanportGhostCleanup.ToParisTime(DateTime.UtcNow);
+			try
+			{
+				int linked = DoublonRepublicationLogic.Repair(conn);
+				if (linked > 0)
+				{
+					_logger.LogInformation("DoublonCandidats : {Count} republications rattachées à un groupe déjà confirmé.", linked);
+				}
+				else if (linked < 0)
+				{
+					_logger.LogWarning("DoublonCandidats : rattachement des republications interrompu (volume au-dessus du plafond).");
+				}
+			}
+			catch (Exception republicationEx)
+			{
+				_logger.LogError(republicationEx, "DoublonCandidats : rattachement des republications");
+			}
 			int built = DoublonCandidateStore.EnsureFresh(conn);
 			if (built >= 0)
 			{

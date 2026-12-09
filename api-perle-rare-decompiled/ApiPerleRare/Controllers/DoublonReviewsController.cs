@@ -280,6 +280,10 @@ WHERE P_PropertyId = @id
 						pId.Value = id;
 						await linkCmd.ExecuteNonQueryAsync();
 					}
+					foreach (string id in selected)
+					{
+						DoublonRepublicationLogic.LinkAround(conn, tx, id);
+					}
 				}
 
 				DoublonCandidateStore.MarkDecided(conn, tx, row.GroupKey, decision, login, parisNow);

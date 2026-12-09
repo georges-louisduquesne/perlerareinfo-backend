@@ -264,6 +264,17 @@ public class YanportImporter
 		}
 		try
 		{
+			if (property.PState == 1 && (!property.PDateFin.HasValue || property.PDateFin.Value.Year < 1000))
+			{
+				DoublonRepublicationLogic.LinkAround(_connection, null, property.PPropertyId);
+			}
+		}
+		catch (Exception republicationEx)
+		{
+			logger($"Erreur rattachement republication : {republicationEx}");
+		}
+		try
+		{
 			DateTime? inherited = DoublonPublicationEnd.EarliestEnd(
 				property.PDateFin,
 				DoublonPublicationEnd.ReadSiblingEnd(_connection, property.PPropertyId, property.PDoublonPropertyId));
