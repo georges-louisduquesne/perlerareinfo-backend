@@ -18,6 +18,10 @@ public class ExchangeController : ControllerBase
 
 	private readonly IGetUnreadEmailCountUseCase _unreadEmailCount;
 
+	private readonly IGetUnreadEmailsUseCase _unreadEmails;
+
+	private readonly IGetUnreadEmailUseCase _unreadEmail;
+
 	private readonly IGetTodayAppointmentsUseCase _todayAppointments;
 
 	private readonly IGetAppointmentsUseCase _appointments;
@@ -36,6 +40,8 @@ public class ExchangeController : ControllerBase
 		IExchangeService exchangeService,
 		ISendEmailUseCase sendEmail,
 		IGetUnreadEmailCountUseCase unreadEmailCount,
+		IGetUnreadEmailsUseCase unreadEmails,
+		IGetUnreadEmailUseCase unreadEmail,
 		IGetTodayAppointmentsUseCase todayAppointments,
 		IGetAppointmentsUseCase appointments,
 		IIsUserAvailableUseCase isUserAvailable,
@@ -47,6 +53,8 @@ public class ExchangeController : ControllerBase
 		_exchangeService = exchangeService;
 		_sendEmail = sendEmail;
 		_unreadEmailCount = unreadEmailCount;
+		_unreadEmails = unreadEmails;
+		_unreadEmail = unreadEmail;
 		_todayAppointments = todayAppointments;
 		_appointments = appointments;
 		_isUserAvailable = isUserAvailable;
@@ -70,6 +78,22 @@ public class ExchangeController : ControllerBase
 	public UnreadEmailCountResponse GetUnreadEmailCount()
 	{
 		return _unreadEmailCount.Execute(this.GetUserId());
+	}
+
+	[Authorize]
+	[HttpGet]
+	[Route("GetUnreadEmails")]
+	public UnreadEmailsResponse GetUnreadEmails()
+	{
+		return _unreadEmails.Execute(this.GetUserId());
+	}
+
+	[Authorize]
+	[HttpGet]
+	[Route("GetUnreadEmail")]
+	public UnreadEmailDetailResponse GetUnreadEmail([FromQuery] string id)
+	{
+		return _unreadEmail.Execute(this.GetUserId(), id);
 	}
 
 	[Authorize]

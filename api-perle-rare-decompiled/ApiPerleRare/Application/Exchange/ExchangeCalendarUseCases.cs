@@ -42,6 +42,71 @@ public sealed class GetUnreadEmailCountUseCase : IGetUnreadEmailCountUseCase
 	}
 }
 
+public sealed class GetUnreadEmailsUseCase : IGetUnreadEmailsUseCase
+{
+	private readonly IConseillerMailboxLookup _mailboxes;
+
+	private readonly IExchangeService _exchange;
+
+	public GetUnreadEmailsUseCase(IConseillerMailboxLookup mailboxes, IExchangeService exchange)
+	{
+		_mailboxes = mailboxes;
+		_exchange = exchange;
+	}
+
+	public UnreadEmailsResponse Execute(int conseillerId)
+	{
+		try
+		{
+			ConseillerMailbox cp = _mailboxes.GetByConseillerId(conseillerId);
+			return _exchange.ListUnreadInbox(cp.Email, cp.Password);
+		}
+		catch (Exception ex)
+		{
+			return new UnreadEmailsResponse
+			{
+				Error = ex.Message
+			};
+		}
+	}
+}
+
+public sealed class GetUnreadEmailUseCase : IGetUnreadEmailUseCase
+{
+	private readonly IConseillerMailboxLookup _mailboxes;
+
+	private readonly IExchangeService _exchange;
+
+	public GetUnreadEmailUseCase(IConseillerMailboxLookup mailboxes, IExchangeService exchange)
+	{
+		_mailboxes = mailboxes;
+		_exchange = exchange;
+	}
+
+	public UnreadEmailDetailResponse Execute(int conseillerId, string itemId)
+	{
+		if (string.IsNullOrWhiteSpace(itemId))
+		{
+			return new UnreadEmailDetailResponse
+			{
+				Error = "Identifiant manquant."
+			};
+		}
+		try
+		{
+			ConseillerMailbox cp = _mailboxes.GetByConseillerId(conseillerId);
+			return _exchange.GetUnreadEmail(cp.Email, cp.Password, itemId.Trim());
+		}
+		catch (Exception ex)
+		{
+			return new UnreadEmailDetailResponse
+			{
+				Error = ex.Message
+			};
+		}
+	}
+}
+
 public sealed class GetTodayAppointmentsUseCase : IGetTodayAppointmentsUseCase
 {
 	private readonly IConseillerMailboxLookup _mailboxes;

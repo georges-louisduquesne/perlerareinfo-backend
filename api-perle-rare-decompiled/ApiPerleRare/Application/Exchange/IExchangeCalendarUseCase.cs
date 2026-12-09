@@ -9,6 +9,16 @@ public interface IGetUnreadEmailCountUseCase
 	UnreadEmailCountResponse Execute(int conseillerId);
 }
 
+public interface IGetUnreadEmailsUseCase
+{
+	UnreadEmailsResponse Execute(int conseillerId);
+}
+
+public interface IGetUnreadEmailUseCase
+{
+	UnreadEmailDetailResponse Execute(int conseillerId, string itemId);
+}
+
 public interface IGetTodayAppointmentsUseCase
 {
 	TodayAppointmentsResponse Execute(int conseillerId);

@@ -15,6 +15,10 @@ public interface IExchangeService
 
 	int GetUnreadEmails(string email, string password);
 
+	UnreadEmailsResponse ListUnreadInbox(string email, string password);
+
+	UnreadEmailDetailResponse GetUnreadEmail(string email, string password, string itemId);
+
 	bool IsUserAvailable(string callerEmail, string callerPassword, string targetEmail, DateTime start, DateTime end);
 
 	System.Collections.Generic.List<SalonCalendarEvent> GetSalonCalendar(string callerEmail, string callerPassword, DateTime start, DateTime end);

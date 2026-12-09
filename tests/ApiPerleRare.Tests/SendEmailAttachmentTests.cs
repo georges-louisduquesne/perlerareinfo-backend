@@ -334,6 +334,16 @@ public class SendEmailAttachmentTests
 			throw new NotImplementedException();
 		}
 
+		public UnreadEmailsResponse ListUnreadInbox(string email, string password)
+		{
+			throw new NotImplementedException();
+		}
+
+		public UnreadEmailDetailResponse GetUnreadEmail(string email, string password, string itemId)
+		{
+			throw new NotImplementedException();
+		}
+
 		public bool IsUserAvailable(string callerEmail, string callerPassword, string targetEmail, DateTime start, DateTime end)
 		{
 			throw new NotImplementedException();

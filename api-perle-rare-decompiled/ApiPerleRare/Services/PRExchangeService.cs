@@ -178,6 +178,157 @@ internal class PRExchangeService : IExchangeService
 		return folder.UnreadCount;
 	}
 
+	public UnreadEmailsResponse ListUnreadInbox(string email, string password)
+	{
+		ExchangeService service = GetExchangeService(email, password);
+		Mailbox mailBox = new Mailbox(email);
+		FolderId folderId = new FolderId(WellKnownFolderName.Inbox, mailBox);
+		SearchFilter filter = new SearchFilter.IsEqualTo(EmailMessageSchema.IsRead, false);
+		ItemView view = new ItemView(80);
+		view.OrderBy.Add(ItemSchema.DateTimeReceived, SortDirection.Descending);
+		FindItemsResults<Item> found = service.FindItems(folderId, filter, view).Result;
+		if (found.Items.Count > 0)
+		{
+			PropertySet props = new PropertySet(BasePropertySet.IdOnly, ItemSchema.Subject, ItemSchema.DateTimeReceived, ItemSchema.HasAttachments, EmailMessageSchema.Preview);
+			service.LoadPropertiesForItems(found, props).Wait();
+		}
+		List<UnreadEmailItem> items = new List<UnreadEmailItem>();
+		foreach (Item item in found.Items)
+		{
+			if (item is not EmailMessage message)
+			{
+				continue;
+			}
+			string preview = message.Preview ?? string.Empty;
+			preview = preview.Replace("\r", " ").Replace("\n", " ").Trim();
+			if (preview.Length > 180)
+			{
+				preview = preview.Substring(0, 180);
+			}
+			items.Add(new UnreadEmailItem
+			{
+				Id = message.Id == null ? string.Empty : message.Id.UniqueId,
+				ReceivedAt = message.DateTimeReceived,
+				Subject = message.Subject ?? string.Empty,
+				Preview = preview,
+				HasAttachment = message.HasAttachments
+			});
+		}
+		return new UnreadEmailsResponse
+		{
+			Items = items
+		};
+	}
+
+	public UnreadEmailDetailResponse GetUnreadEmail(string email, string password, string itemId)
+	{
+		const int maxAttachmentBytes = 3 * 1024 * 1024;
+		const int maxTotalBytes = 8 * 1024 * 1024;
+		ExchangeService service = GetExchangeService(email, password);
+		PropertySet props = new PropertySet(
+			BasePropertySet.IdOnly,
+			ItemSchema.Subject,
+			ItemSchema.DateTimeReceived,
+			ItemSchema.Body,
+			ItemSchema.HasAttachments,
+			ItemSchema.Attachments,
+			EmailMessageSchema.From,
+			EmailMessageSchema.Sender,
+			EmailMessageSchema.ToRecipients,
+			EmailMessageSchema.CcRecipients);
+		props.RequestedBodyType = BodyType.HTML;
+		EmailMessage message = EmailMessage.Bind(service, new ItemId(itemId), props).Result;
+		UnreadEmailDetailResponse detail = new UnreadEmailDetailResponse
+		{
+			Id = message.Id == null ? itemId : message.Id.UniqueId,
+			ReceivedAt = message.DateTimeReceived,
+			Subject = message.Subject ?? string.Empty,
+			From = FormatMailbox(message.From) ?? FormatMailbox(message.Sender) ?? string.Empty,
+			To = JoinMailboxes(message.ToRecipients),
+			Cc = JoinMailboxes(message.CcRecipients),
+			Body = message.Body == null ? string.Empty : message.Body.Text ?? string.Empty,
+			IsHtml = message.Body != null && message.Body.BodyType == BodyType.HTML
+		};
+		int total = 0;
+		if (message.Attachments != null)
+		{
+			foreach (Attachment attachment in message.Attachments)
+			{
+				UnreadEmailAttachment row = new UnreadEmailAttachment
+				{
+					Name = string.IsNullOrWhiteSpace(attachment.Name) ? "piece-jointe" : attachment.Name,
+					ContentType = attachment.ContentType ?? string.Empty,
+					Size = attachment.Size
+				};
+				if (attachment is not FileAttachment file || file.Size > maxAttachmentBytes || total + Math.Max(file.Size, 0) > maxTotalBytes)
+				{
+					row.TooLarge = attachment is FileAttachment;
+					detail.Attachments.Add(row);
+					continue;
+				}
+				try
+				{
+					file.Load();
+				}
+				catch (Exception)
+				{
+					detail.Attachments.Add(row);
+					continue;
+				}
+				byte[] content = file.Content ?? Array.Empty<byte>();
+				row.Size = content.Length;
+				row.ContentType = string.IsNullOrWhiteSpace(file.ContentType) ? row.ContentType : file.ContentType;
+				if (content.Length == 0 || content.Length > maxAttachmentBytes)
+				{
+					row.TooLarge = content.Length > maxAttachmentBytes;
+					detail.Attachments.Add(row);
+					continue;
+				}
+				row.ContentBase64 = Convert.ToBase64String(content);
+				total += content.Length;
+				detail.Attachments.Add(row);
+			}
+		}
+		return detail;
+	}
+
+	private static string FormatMailbox(EmailAddress address)
+	{
+		if (address == null)
+		{
+			return null;
+		}
+		string name = address.Name ?? string.Empty;
+		string mail = address.Address ?? string.Empty;
+		if (name.Length == 0)
+		{
+			return mail;
+		}
+		if (mail.Length == 0 || string.Equals(name, mail, StringComparison.OrdinalIgnoreCase))
+		{
+			return name.Length == 0 ? mail : name;
+		}
+		return name + " <" + mail + ">";
+	}
+
+	private static string JoinMailboxes(EmailAddressCollection addresses)
+	{
+		if (addresses == null || addresses.Count == 0)
+		{
+			return string.Empty;
+		}
+		List<string> parts = new List<string>();
+		foreach (EmailAddress address in addresses)
+		{
+			string formatted = FormatMailbox(address);
+			if (!string.IsNullOrWhiteSpace(formatted))
+			{
+				parts.Add(formatted);
+			}
+		}
+		return string.Join(", ", parts);
+	}
+
 	public bool IsUserAvailable(string callerEmail, string callerPassword, string targetEmail, DateTime start, DateTime end)
 	{
 		if (string.IsNullOrWhiteSpace(targetEmail) || end <= start)

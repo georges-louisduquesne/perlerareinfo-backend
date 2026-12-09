@@ -236,6 +236,8 @@ public class Startup
 		services.AddScoped<IConseillerMailboxLookup, ConseillerMailboxLookup>();
 		services.AddScoped<ISendEmailUseCase, SendEmailUseCase>();
 		services.AddScoped<IGetUnreadEmailCountUseCase, GetUnreadEmailCountUseCase>();
+		services.AddScoped<IGetUnreadEmailsUseCase, GetUnreadEmailsUseCase>();
+		services.AddScoped<IGetUnreadEmailUseCase, GetUnreadEmailUseCase>();
 		services.AddScoped<IGetTodayAppointmentsUseCase, GetTodayAppointmentsUseCase>();
 		services.AddScoped<IGetAppointmentsUseCase, GetAppointmentsUseCase>();
 		services.AddScoped<IIsUserAvailableUseCase, IsUserAvailableUseCase>();
