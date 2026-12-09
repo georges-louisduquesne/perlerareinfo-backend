@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Abstractions;
 using ApiPerleRare.Controllers;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -20,12 +22,17 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 
 	private readonly IMemoryCache _cache;
 
-	public ListContactsRechercheAccueilUseCase(IApplicationDbContext context, IListContactsRechercheExUseCase listEx, IMemoryCache cache)
+	private readonly IHttpContextAccessor _http;
+
+	public ListContactsRechercheAccueilUseCase(IApplicationDbContext context, IListContactsRechercheExUseCase listEx, IMemoryCache cache, IHttpContextAccessor http)
 	{
 		_context = context;
 		_listEx = listEx;
 		_cache = cache;
+		_http = http;
 	}
+
+	private CancellationToken Stop => _http.HttpContext?.RequestAborted ?? CancellationToken.None;
 
 	public async Task<List<ContactsRechercheAccueil>> Execute(string where, string orderby, int skip, int take, int withAnnonces, int withTaches, bool applyFilter, string userLogin)
 	{
@@ -53,9 +60,9 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		DbConnection c = _context.Database.GetDbConnection();
 		if (c.State != System.Data.ConnectionState.Open)
 		{
-			await c.OpenAsync();
+			await c.OpenAsync(Stop);
 		}
-		await FillDoubleCoche(c, resa);
+		await FillDoubleCoche(c, resa, Stop);
 		if (withAnnonces <= 0 && withTaches <= 0)
 		{
 			_cache.Set(cacheKey, resa, AccueilListCache.Ttl);
@@ -63,11 +70,11 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		}
 		if (withAnnonces > 0)
 		{
-			await FillAnnoncesStats(c, resa, byId);
+			await FillAnnoncesStats(c, resa, byId, Stop);
 		}
 		if (withTaches > 0)
 		{
-			await FillTachesStats(c, resa, byId, applyFilter, userLogin);
+			await FillTachesStats(c, resa, byId, applyFilter, userLogin, Stop);
 		}
 		_cache.Set(cacheKey, resa, AccueilListCache.Ttl);
 		return resa;
@@ -90,22 +97,23 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		DbConnection c = _context.Database.GetDbConnection();
 		if (c.State != System.Data.ConnectionState.Open)
 		{
-			await c.OpenAsync();
+			await c.OpenAsync(Stop);
 		}
 		string ids = string.Join(",", res.Select((ContactsRechercheEx x) => x.CRefContact));
-		rows = await ReadAnnoncesNonLues(c, ids);
+		rows = await ReadAnnoncesNonLues(c, ids, Stop);
 		_cache.Set(cacheKey, rows, AccueilListCache.Ttl);
 		return rows;
 	}
 
-	private static async Task FillDoubleCoche(DbConnection c, List<ContactsRechercheAccueil> resa)
+	private static async Task FillDoubleCoche(DbConnection c, List<ContactsRechercheAccueil> resa, CancellationToken cancellationToken)
 	{
 		string ids = string.Join(",", resa.Select((ContactsRechercheAccueil x) => x.CRefContact));
 		HashSet<uint> closing = new HashSet<uint>();
 		await using DbCommand cmd = c.CreateCommand();
 		cmd.CommandText = ClientDoubleCoche.BuildSql(ids);
-		await using DbDataReader reader = await cmd.ExecuteReaderAsync();
-		while (await reader.ReadAsync())
+		RequestAbort.Bind(cancellationToken, cmd.Cancel);
+		await using DbDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
+		while (await reader.ReadAsync(cancellationToken))
 		{
 			if (ClientDoubleCoche.TryReadContactId(reader.GetValue(0), out uint contactId))
 			{
@@ -131,13 +139,14 @@ WHERE pc.PC_RefContact IN ({ids}) AND p.P_DateFin IS NULL AND pc.PC_Actif=1
 GROUP BY pc.PC_RefContact";
 	}
 
-	private static async Task<List<AccueilAnnonceNonLueRow>> ReadAnnoncesNonLues(DbConnection c, string ids)
+	private static async Task<List<AccueilAnnonceNonLueRow>> ReadAnnoncesNonLues(DbConnection c, string ids, CancellationToken cancellationToken)
 	{
 		List<AccueilAnnonceNonLueRow> rows = new List<AccueilAnnonceNonLueRow>();
 		await using DbCommand cmd = c.CreateCommand();
 		cmd.CommandText = BuildAnnoncesStatsSql(ids);
-		await using DbDataReader reader = await cmd.ExecuteReaderAsync();
-		while (await reader.ReadAsync())
+		RequestAbort.Bind(cancellationToken, cmd.Cancel);
+		await using DbDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
+		while (await reader.ReadAsync(cancellationToken))
 		{
 			if (reader.IsDBNull(1))
 			{
@@ -158,13 +167,14 @@ GROUP BY pc.PC_RefContact";
 		return rows;
 	}
 
-	private static async Task FillAnnoncesStats(DbConnection c, List<ContactsRechercheAccueil> resa, Dictionary<uint, ContactsRechercheAccueil> byId)
+	private static async Task FillAnnoncesStats(DbConnection c, List<ContactsRechercheAccueil> resa, Dictionary<uint, ContactsRechercheAccueil> byId, CancellationToken cancellationToken)
 	{
 		string ids = string.Join(",", resa.Select((ContactsRechercheAccueil x) => x.CRefContact));
 		await using DbCommand cmd = c.CreateCommand();
 		cmd.CommandText = BuildAnnoncesStatsSql(ids);
-		await using DbDataReader reader = await cmd.ExecuteReaderAsync();
-		while (await reader.ReadAsync())
+		RequestAbort.Bind(cancellationToken, cmd.Cancel);
+		await using DbDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
+		while (await reader.ReadAsync(cancellationToken))
 		{
 			uint contactId = Convert.ToUInt32(reader.GetValue(0));
 			if (!byId.TryGetValue(contactId, out ContactsRechercheAccueil cra))
@@ -184,14 +194,15 @@ GROUP BY pc.PC_RefContact";
 		}
 	}
 
-	private static async Task FillTachesStats(DbConnection c, List<ContactsRechercheAccueil> resa, Dictionary<uint, ContactsRechercheAccueil> byId, bool applyFilter, string userLogin)
+	private static async Task FillTachesStats(DbConnection c, List<ContactsRechercheAccueil> resa, Dictionary<uint, ContactsRechercheAccueil> byId, bool applyFilter, string userLogin, CancellationToken cancellationToken)
 	{
 		string ids = string.Join(",", resa.Select((ContactsRechercheAccueil x) => x.CRefContact));
 		string filter = (applyFilter ? (" AND T_Qui='" + userLogin + "'") : "");
 		await using DbCommand cmd2 = c.CreateCommand();
 		cmd2.CommandText = $"SELECT T_Ref_Contact, MIN(T_Date_Realisation) AS Date, COUNT(*) AS nbTaches \r\n                        FROM taches  \r\n                        WHERE T_Ref_Contact IN ({ids}) AND (T_Etat <> 'fait') {filter}\r\n                        GROUP BY t_ref_contact";
-		await using DbDataReader reader2 = await cmd2.ExecuteReaderAsync();
-		while (await reader2.ReadAsync())
+		RequestAbort.Bind(cancellationToken, cmd2.Cancel);
+		await using DbDataReader reader2 = await cmd2.ExecuteReaderAsync(cancellationToken);
+		while (await reader2.ReadAsync(cancellationToken))
 		{
 			object idObj = reader2.GetValue(0);
 			uint id;

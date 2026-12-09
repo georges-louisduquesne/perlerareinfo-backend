@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Catalog;
 using ApiPerleRare.Controllers;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using ApiPerleRare.Application.Abstractions;
@@ -87,10 +89,13 @@ public sealed class ListOffresEnCoursUseCase : IListOffresEnCoursUseCase
 
 	private readonly IMemoryCache _cache;
 
-	public ListOffresEnCoursUseCase(IApplicationDbContext context, IMemoryCache memoryCache)
+	private readonly IHttpContextAccessor _http;
+
+	public ListOffresEnCoursUseCase(IApplicationDbContext context, IMemoryCache memoryCache, IHttpContextAccessor http)
 	{
 		_context = context;
 		_cache = memoryCache;
+		_http = http;
 	}
 
 	public async Task<SelectResult<ClientEvenements>> Execute(EntityQuery query, uint eRefConseiller, string userLogin, bool applyNegociateurFilter)
@@ -101,16 +106,18 @@ public sealed class ListOffresEnCoursUseCase : IListOffresEnCoursUseCase
 		string conseillerWhere = ((eRefConseiller != 0) ? $"AND E_RefConseiller={eRefConseiller}" : "");
 		string clientActif = "AND c.C_Statut='CLIENT ACTIF'";
 		string sql = $"\r\nSELECT E_TypeEvenement, E_RefBien, E_RefContact, MAX(E_Date) AS Lastdate, MAX(E_RefEvenement) AS MaxId, E_RefConseiller\r\nFROM evenements e INNER JOIN contacts_recherche c ON e.E_RefContact=c.C_RefContact\r\nWHERE E_TypeEvenement IN ({string.Join(", ", types.Select((string t) => "'" + t + "'"))}) AND E_Statut=1 AND \r\n    E_RefBien IS NOT null {clientActif}  {conseillerWhere} \r\nGROUP BY E_TypeEvenement, E_RefBien, E_RefContact, E_RefConseiller";
+		CancellationToken stop = _http.HttpContext?.RequestAborted ?? CancellationToken.None;
 		DbConnection c = _context.Database.GetDbConnection();
 		if (c.State != ConnectionState.Open)
 		{
-			await c.OpenAsync();
+			await c.OpenAsync(stop);
 		}
 		OffreInfo[] infos;
 		using (DbCommand cmd = c.CreateCommand())
 		{
 			cmd.CommandText = sql;
-			await using DbDataReader reader = await cmd.ExecuteReaderAsync();
+			RequestAbort.Bind(stop, cmd.Cancel);
+			await using DbDataReader reader = await cmd.ExecuteReaderAsync(stop);
 			infos = reader.ToModels<OffreInfo>();
 		}
 		int[] evenementIds = (from i in infos

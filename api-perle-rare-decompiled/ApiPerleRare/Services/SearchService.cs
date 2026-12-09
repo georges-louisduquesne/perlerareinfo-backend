@@ -210,6 +210,8 @@ public class SearchService : ISearchService
 
 	private readonly IUserSessionService _userSessionService;
 
+	private readonly SearchDb _searchDb;
+
 	private static readonly List<SearchConfig> _configs;
 
 	private static Regex rgx_field;
@@ -381,10 +383,11 @@ public class SearchService : ISearchService
 		return searchConfig;
 	}
 
-	public SearchService(ApplicationDbContext dbContext, IUserSessionService userSessionService)
+	public SearchService(ApplicationDbContext dbContext, IUserSessionService userSessionService, SearchDb searchDb)
 	{
 		_dbContext = dbContext;
 		_userSessionService = userSessionService;
+		_searchDb = searchDb;
 	}
 
 	public List<SelectResult> Search(SearchQuery query)
@@ -422,7 +425,7 @@ public class SearchService : ISearchService
 			{
 				_dbContext.SaveChanges();
 			}
-			using MySqlConnection connection = (MySqlConnection)_dbContext.Database.GetDbConnection();
+			using MySqlConnection connection = _searchDb.OpenNew();
 			SearchConfigRights rights = SearchConfigRights.Tous;
 			if (_userSessionService.Statut == "Associé")
 			{

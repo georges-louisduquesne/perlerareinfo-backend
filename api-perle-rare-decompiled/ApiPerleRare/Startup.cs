@@ -80,6 +80,9 @@ public class Startup
 			Configuration.GetConnectionString("PerleRareDB"),
 			Environment.GetEnvironmentVariable("PR_DB_MAX_POOL"),
 			Environment.GetEnvironmentVariable("PR_DB_POOL_IDLE_SECONDS"));
+		DbPoolSplit pools = DbConnectionPool.SplitSearchReserve(connectionString);
+		services.AddSingleton(new SearchDb(pools.Search));
+		services.AddSingleton<RequestAbortInterceptor>();
 		services.AddResponseCompression(delegate(ResponseCompressionOptions options)
 		{
 			options.EnableForHttps = true;
@@ -95,15 +98,16 @@ public class Startup
 		{
 			options.Level = System.IO.Compression.CompressionLevel.Fastest;
 		});
-		services.AddDbContext<ApplicationDbContext>(delegate(DbContextOptionsBuilder opt)
+		services.AddDbContext<ApplicationDbContext>(delegate(IServiceProvider sp, DbContextOptionsBuilder opt)
 		{
 			var serverVersion = IsLocalSafe
 				? ServerVersion.Parse("10.5.0-mariadb")
-				: ServerVersion.AutoDetect(connectionString);
-			opt.UseMySql(connectionString, serverVersion, delegate(MySqlDbContextOptionsBuilder o)
+				: ServerVersion.AutoDetect(pools.Shared);
+			opt.UseMySql(pools.Shared, serverVersion, delegate(MySqlDbContextOptionsBuilder o)
 			{
 				o.CommandTimeout(180);
 			});
+			opt.AddInterceptors(sp.GetRequiredService<RequestAbortInterceptor>());
 		});
 		services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<ApplicationDbContext>());
 		services.AddCors(delegate(CorsOptions options)
