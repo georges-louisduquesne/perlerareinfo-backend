@@ -31,6 +31,11 @@ public static class PropertyMarcheLogic
 		return !dateFin.HasValue || dateFin.Value < OnMarketBefore;
 	}
 
+	public static bool IsFormerMarket(DateTime? dateFin)
+	{
+		return dateFin.HasValue && dateFin.Value >= OnMarketBefore;
+	}
+
 	public static bool TryWindow(double south, double west, double north, double east, out string error)
 	{
 		error = "";

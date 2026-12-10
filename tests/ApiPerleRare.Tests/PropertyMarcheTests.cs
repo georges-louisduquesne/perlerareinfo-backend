@@ -15,6 +15,10 @@ public class PropertyMarcheTests
 		Assert.True(PropertyMarcheLogic.IsOnMarket(new DateTime(999, 12, 31)));
 		Assert.False(PropertyMarcheLogic.IsOnMarket(new DateTime(1000, 1, 1)));
 		Assert.False(PropertyMarcheLogic.IsOnMarket(new DateTime(2026, 3, 1)));
+		Assert.False(PropertyMarcheLogic.IsFormerMarket(null));
+		Assert.False(PropertyMarcheLogic.IsFormerMarket(new DateTime(999, 12, 31)));
+		Assert.True(PropertyMarcheLogic.IsFormerMarket(new DateTime(1000, 1, 1)));
+		Assert.True(PropertyMarcheLogic.IsFormerMarket(new DateTime(2026, 3, 1)));
 	}
 
 	[Fact]
