@@ -442,16 +442,19 @@ public class SearchService : ISearchService
 			string login = _userSessionService.Login;
 			bool mustFilter = _userSessionService.Filter;
 			List<List<SearchConfig>> tiers = ConsecutiveTiers(allowed, (SearchConfig c) => c.SearchQueryType);
-			for (int t = 0; t < tiers.Count; t++)
+			for (int t = 0; t < tiers.Count && res.Count < query.Max; t++)
 			{
 				ct.ThrowIfCancellationRequested();
-				PrefetchedRows[] tierRows = PrefetchTierAsync(connection, tiers[t], query, login, mustFilter, prefetch, ct).GetAwaiter().GetResult();
 				List<SearchConfig> tier = tiers[t];
+				using MySqlConnection prefetchConnection = connection.Clone();
+				prefetchConnection.OpenAsync(ct).GetAwaiter().GetResult();
 				for (int i = 0; i < tier.Count && res.Count < query.Max; i++)
 				{
+					ct.ThrowIfCancellationRequested();
 					SearchConfig config2 = tier[i];
+					PrefetchedRows prefetched = PrefetchOnConnectionAsync(prefetchConnection, config2, query, login, mustFilter, prefetch, ct).GetAwaiter().GetResult();
 					HashSet<int> ids = searchStore.Ids(config2.TableName);
-					if (!TakeFromPrefetch(tierRows[i], ids, res, query.Max - res.Count))
+					if (!TakeFromPrefetch(prefetched, ids, res, query.Max - res.Count))
 					{
 						if (connection.State != System.Data.ConnectionState.Open)
 						{
@@ -459,10 +462,6 @@ public class SearchService : ISearchService
 						}
 						res.AddRange(Search(connection, config2, query, login, searchStore, mustFilter, query.Max - res.Count));
 					}
-				}
-				if (res.Count >= query.Max)
-				{
-					break;
 				}
 			}
 		}
@@ -474,6 +473,29 @@ public class SearchService : ISearchService
 		public List<(int Id, SelectResult Row)> Rows { get; } = new List<(int Id, SelectResult Row)>();
 
 		public bool Truncated { get; set; }
+	}
+
+	/// <summary>
+	/// Une catégorie n’est lue que tant que la page n’est pas pleine. Les suivantes ne changeraient pas les cartes.
+	/// </summary>
+	internal static int QueryCountUntilFull(IReadOnlyList<int> hitsPerConfig, int max)
+	{
+		if (max <= 0 || hitsPerConfig == null)
+		{
+			return 0;
+		}
+		int got = 0;
+		int queried = 0;
+		for (int i = 0; i < hitsPerConfig.Count && got < max; i++)
+		{
+			queried++;
+			int hits = hitsPerConfig[i];
+			if (hits > 0)
+			{
+				got += hits;
+			}
+		}
+		return queried;
 	}
 
 	/// <summary>
@@ -533,19 +555,6 @@ public class SearchService : ISearchService
 
 	/// <summary>One cloned connection per tier — avoids opening dozens of MariaDB sessions per search.</summary>
 	internal const int PrefetchDbConnectionsPerTier = 1;
-
-	private static async Task<PrefetchedRows[]> PrefetchTierAsync(MySqlConnection connection, List<SearchConfig> tier, SearchQuery query, string login, bool mustFilter, int limit, CancellationToken ct)
-	{
-		PrefetchedRows[] results = new PrefetchedRows[tier.Count];
-		using MySqlConnection prefetchConnection = connection.Clone();
-		await prefetchConnection.OpenAsync(ct).ConfigureAwait(false);
-		for (int i = 0; i < tier.Count; i++)
-		{
-			ct.ThrowIfCancellationRequested();
-			results[i] = await PrefetchOnConnectionAsync(prefetchConnection, tier[i], query, login, mustFilter, limit, ct).ConfigureAwait(false);
-		}
-		return results;
-	}
 
 	private static async Task<PrefetchedRows> PrefetchOnConnectionAsync(MySqlConnection db, SearchConfig config, SearchQuery query, string login, bool mustFilter, int limit, CancellationToken ct)
 	{

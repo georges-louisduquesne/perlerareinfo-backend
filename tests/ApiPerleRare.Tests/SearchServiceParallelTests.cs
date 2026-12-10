@@ -26,6 +26,15 @@ public class SearchServiceParallelTests
 	}
 
 	[Fact]
+	public void Page_stops_before_later_categories()
+	{
+		Assert.Equal(3, SearchService.QueryCountUntilFull(new[] { 0, 4, 20, 100 }, 15));
+		Assert.Equal(1, SearchService.QueryCountUntilFull(new[] { 15, 15 }, 15));
+		Assert.Equal(3, SearchService.QueryCountUntilFull(new[] { 0, 0, 0 }, 15));
+		Assert.Equal(0, SearchService.QueryCountUntilFull(new[] { 9 }, 0));
+	}
+
+	[Fact]
 	public void Prefetch_opens_one_db_connection_per_match_tier()
 	{
 		Assert.Equal(1, SearchService.PrefetchDbConnectionsPerTier);
