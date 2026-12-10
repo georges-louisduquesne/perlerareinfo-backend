@@ -33,63 +33,13 @@ public sealed class ListOffresEnCoursUseCase : IListOffresEnCoursUseCase
 		public DateTime LastDate { get; set; }
 	}
 
-	private class OffreRes
-	{
-		public readonly uint E_RefBien;
-
-		public readonly uint E_RefContact;
-
-		public readonly uint E_RefConseiller;
-
-		private readonly OffreInfo _offre;
-
-		private readonly OffreInfo _acceptee;
-
-		private readonly OffreInfo _refus;
-
-		private readonly OffreInfo _good;
-
-		private readonly bool _hasAgence;
-
-		public int EvenementId => _good?.MaxId ?? 0;
-
-		public bool IsGood => _good != null;
-
-		public OffreRes(uint e_RefBien, uint e_RefContact, uint e_RefConseiller, OffreInfo[] offreInfos)
-		{
-			E_RefBien = e_RefBien;
-			E_RefContact = e_RefContact;
-			E_RefConseiller = e_RefConseiller;
-			_offre = offreInfos.SingleOrDefault((OffreInfo o) => o.ETypeEvenement == "OFFRE");
-			_acceptee = offreInfos.SingleOrDefault((OffreInfo o) => o.ETypeEvenement == "OFFRE ACCEPTEE");
-			_refus = offreInfos.SingleOrDefault((OffreInfo o) => o.ETypeEvenement == "OFFRE REFUSEE");
-			_hasAgence = offreInfos.Any((OffreInfo o) => o != _offre && o != _acceptee && o != _refus);
-			_good = GetGoodOffre();
-		}
-
-		private OffreInfo GetGoodOffre()
-		{
-			if (_offre != null && (_refus == null || _refus.LastDate < _offre.LastDate) && (_acceptee == null || _acceptee.LastDate < _offre.LastDate))
-			{
-				return _offre;
-			}
-			if (_acceptee != null && (_refus == null || _refus.LastDate < _acceptee.LastDate) && !_hasAgence)
-			{
-				return _acceptee;
-			}
-			if (_refus != null && _refus.LastDate == DateTime.Today)
-			{
-				return _refus;
-			}
-			return null;
-		}
-	}
-
 	private readonly IApplicationDbContext _context;
 
 	private readonly IMemoryCache _cache;
 
 	private readonly IHttpContextAccessor _http;
+
+	private static readonly SemaphoreSlim ClientIdGate = new SemaphoreSlim(1, 1);
 
 	public ListOffresEnCoursUseCase(IApplicationDbContext context, IMemoryCache memoryCache, IHttpContextAccessor http)
 	{
@@ -102,11 +52,17 @@ public sealed class ListOffresEnCoursUseCase : IListOffresEnCoursUseCase
 	{
 		query ??= new EntityQuery();
 		List<string> types = (await EventTypeCache.GetTypes(_cache, _context, HomeEventKind.Agence)).ToList();
-		types.AddRange(new string[3] { "OFFRE", "OFFRE REFUSEE", "OFFRE ACCEPTEE" });
-		string conseillerWhere = ((eRefConseiller != 0) ? $"AND E_RefConseiller={eRefConseiller}" : "");
-		string clientActif = "AND c.C_Statut='CLIENT ACTIF'";
-		string sql = $"\r\nSELECT E_TypeEvenement, E_RefBien, E_RefContact, MAX(E_Date) AS Lastdate, MAX(E_RefEvenement) AS MaxId, E_RefConseiller\r\nFROM evenements e INNER JOIN contacts_recherche c ON e.E_RefContact=c.C_RefContact\r\nWHERE E_TypeEvenement IN ({string.Join(", ", types.Select((string t) => "'" + t + "'"))}) AND E_Statut=1 AND \r\n    E_RefBien IS NOT null {clientActif}  {conseillerWhere} \r\nGROUP BY E_TypeEvenement, E_RefBien, E_RefContact, E_RefConseiller";
+		types.AddRange(OffresEnCoursSelection.OfferTypes);
 		CancellationToken stop = _http.HttpContext?.RequestAborted ?? CancellationToken.None;
+		uint[] clientIds = await ActiveClientIds(stop);
+		if (clientIds.Length == 0)
+		{
+			return Empty();
+		}
+		bool byIds = OffresEnCoursSelection.FilterByContactIds(clientIds.Length);
+		string sql = byIds
+			? OffresEnCoursSelection.AggregateSql(types, clientIds, eRefConseiller)
+			: JoinSql(types, eRefConseiller);
 		DbConnection c = _context.Database.GetDbConnection();
 		if (c.State != ConnectionState.Open)
 		{
@@ -120,17 +76,16 @@ public sealed class ListOffresEnCoursUseCase : IListOffresEnCoursUseCase
 			await using DbDataReader reader = await cmd.ExecuteReaderAsync(stop);
 			infos = reader.ToModels<OffreInfo>();
 		}
-		int[] evenementIds = (from i in infos
-			group i by new { i.ERefBien, i.ERefContact, i.ERefConseiller } into g
-			select new OffreRes(g.Key.ERefBien, g.Key.ERefContact, g.Key.ERefConseiller, g.ToArray()) into r
-			where r.IsGood
-			select r.EvenementId).ToArray();
+		OffresEnCoursSelection.Slice[] slices = new OffresEnCoursSelection.Slice[infos.Length];
+		for (int i = 0; i < infos.Length; i++)
+		{
+			OffreInfo info = infos[i];
+			slices[i] = new OffresEnCoursSelection.Slice(info.ETypeEvenement, info.ERefBien, info.ERefContact, info.ERefConseiller, info.MaxId, info.LastDate);
+		}
+		int[] evenementIds = OffresEnCoursSelection.GoodEventIds(slices, DateTime.Today);
 		if (evenementIds.Length == 0)
 		{
-			SelectResult<ClientEvenements> selectResult = new SelectResult<ClientEvenements>();
-			selectResult.Total = 0;
-			selectResult.Items = new ClientEvenements[0];
-			return selectResult;
+			return Empty();
 		}
 		IQueryable<Evenements> evenements = _context.Evenements.AsNoTracking();
 		evenements = evenements.Where((Evenements e) => evenementIds.Contains(e.ERefEvenement));
@@ -161,5 +116,62 @@ public sealed class ListOffresEnCoursUseCase : IListOffresEnCoursUseCase
 			ERefContact = e.ERefContact
 		});
 		return await EFHelper<ClientEvenements>.Select(evQuery, query.Where, query.OrderBy, query.Take, query.Skip, query.Select);
+	}
+
+	private async Task<uint[]> ActiveClientIds(CancellationToken stop)
+	{
+		if (_cache.TryGetValue(OffresEnCoursSelection.ActiveClientCacheKey, out uint[] cached))
+		{
+			return cached;
+		}
+		await ClientIdGate.WaitAsync(stop);
+		try
+		{
+			if (_cache.TryGetValue(OffresEnCoursSelection.ActiveClientCacheKey, out cached))
+			{
+				return cached;
+			}
+			DbConnection connection = _context.Database.GetDbConnection();
+			if (connection.State != ConnectionState.Open)
+			{
+				await connection.OpenAsync(stop);
+			}
+			List<uint> ids = new List<uint>();
+			using (DbCommand cmd = connection.CreateCommand())
+			{
+				cmd.CommandText = OffresEnCoursSelection.ActiveClientSql;
+				RequestAbort.Bind(stop, cmd.Cancel);
+				await using DbDataReader reader = await cmd.ExecuteReaderAsync(stop);
+				while (await reader.ReadAsync(stop))
+				{
+					if (!reader.IsDBNull(0))
+					{
+						ids.Add(Convert.ToUInt32(reader.GetValue(0)));
+					}
+				}
+			}
+			uint[] result = ids.ToArray();
+			_cache.Set(OffresEnCoursSelection.ActiveClientCacheKey, result, OffresEnCoursSelection.ActiveClientTtl);
+			return result;
+		}
+		finally
+		{
+			ClientIdGate.Release();
+		}
+	}
+
+	private static string JoinSql(IReadOnlyList<string> types, uint eRefConseiller)
+	{
+		string conseillerWhere = eRefConseiller != 0 ? "AND E_RefConseiller=" + eRefConseiller : "";
+		string inTypes = string.Join(", ", types.Select(OffresEnCoursSelection.QuoteType));
+		return "\r\nSELECT E_TypeEvenement, E_RefBien, E_RefContact, MAX(E_Date) AS Lastdate, MAX(E_RefEvenement) AS MaxId, E_RefConseiller\r\nFROM evenements e INNER JOIN contacts_recherche c ON e.E_RefContact=c.C_RefContact\r\nWHERE E_TypeEvenement IN (" + inTypes + ") AND E_Statut=1 AND \r\n    E_RefBien IS NOT null AND c.C_Statut='CLIENT ACTIF'  " + conseillerWhere + " \r\nGROUP BY E_TypeEvenement, E_RefBien, E_RefContact, E_RefConseiller";
+	}
+
+	private static SelectResult<ClientEvenements> Empty()
+	{
+		SelectResult<ClientEvenements> selectResult = new SelectResult<ClientEvenements>();
+		selectResult.Total = 0;
+		selectResult.Items = new ClientEvenements[0];
+		return selectResult;
 	}
 }
