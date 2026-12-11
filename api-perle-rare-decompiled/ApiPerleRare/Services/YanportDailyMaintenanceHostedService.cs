@@ -89,6 +89,7 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 		DateTime parisStart = YanportDailyMaintenance.ToParisTime(utcStart);
 		List<YanportDailyMaintenance.ActiveRow> actives;
 		HashSet<string> rejectedPairKeys;
+		HashSet<string> confirmedPairKeys;
 
 		using (IServiceScope readScope = _serviceScopeFactory.CreateScope())
 		using (ApplicationDbContext db = readScope.ServiceProvider.GetRequiredService<ApplicationDbContext>())
@@ -99,7 +100,8 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 				return;
 			}
 			actives = LoadActiveRows(db);
-			rejectedPairKeys = LoadRejectedPairKeys(db);
+			rejectedPairKeys = LoadReviewPairKeys(db, DoublonReviewLogic.SelectRejectedReviewsSql);
+			confirmedPairKeys = LoadReviewPairKeys(db, DoublonReviewLogic.SelectConfirmedReviewsSql);
 		}
 
 		Stopwatch sw = Stopwatch.StartNew();
@@ -169,7 +171,7 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 		}
 
 		YanportDoublonSync.SyncPlan doublonPlan = batchRateOk
-			? YanportDailyMaintenance.ComputeIncrementalDoublonPlan(actives, closedIds, queriedIds, relatedById, rejectedPairKeys)
+			? YanportDailyMaintenance.ComputeIncrementalDoublonPlan(actives, closedIds, queriedIds, relatedById, rejectedPairKeys, confirmedPairKeys)
 			: new YanportDoublonSync.SyncPlan();
 
 		int plannedDoublonUpdates = doublonPlan.ToLink.Count + doublonPlan.ToClear.Count;
@@ -293,9 +295,9 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 		return result;
 	}
 
-	private static HashSet<string> LoadRejectedPairKeys(ApplicationDbContext db)
+	private static HashSet<string> LoadReviewPairKeys(ApplicationDbContext db, string sql)
 	{
-		HashSet<string> rejected = new HashSet<string>(StringComparer.Ordinal);
+		HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
 		try
 		{
 			var conn = db.Database.GetDbConnection();
@@ -304,7 +306,7 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 				conn.Open();
 			}
 			using var cmd = conn.CreateCommand();
-			cmd.CommandText = DoublonReviewLogic.SelectRejectedReviewsSql;
+			cmd.CommandText = sql;
 			using var reader = cmd.ExecuteReader();
 			while (reader.Read())
 			{
@@ -313,7 +315,7 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 				string key = DoublonReviewLogic.CanonicalPairKey(a, b);
 				if (!string.IsNullOrEmpty(key))
 				{
-					rejected.Add(key);
+					keys.Add(key);
 				}
 			}
 		}
@@ -321,7 +323,7 @@ public class YanportDailyMaintenanceHostedService : IHostedService, IDisposable
 		{
 			// Table property_doublon_review pas encore créée : on continue sans bloquer la maintenance.
 		}
-		return rejected;
+		return keys;
 	}
 
 	private static int ApplyClosures(ApplicationDbContext db, IReadOnlyList<YanportGhostCleanup.CloseDecision> decisions)

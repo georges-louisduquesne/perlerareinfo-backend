@@ -53,6 +53,9 @@ WHERE p.P_State = 1 AND (p.P_DateFin IS NULL OR p.P_DateFin < '1000-01-01')
 	internal const string SelectRejectedReviewsSql =
 		"SELECT PDR_PropertyIdA, PDR_PropertyIdB FROM property_doublon_review WHERE PDR_Decision = 'rejected'";
 
+	internal const string SelectConfirmedReviewsSql =
+		"SELECT PDR_PropertyIdA, PDR_PropertyIdB FROM property_doublon_review WHERE PDR_Decision = 'confirmed'";
+
 	internal const string UpsertReviewSql = @"
 INSERT INTO property_doublon_review
   (PDR_PropertyIdA, PDR_PropertyIdB, PDR_Decision, PDR_Reason, PDR_ReviewedBy, PDR_ReviewedAt)

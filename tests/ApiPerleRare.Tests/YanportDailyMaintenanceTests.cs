@@ -260,6 +260,41 @@ public class YanportDailyMaintenanceTests
 	}
 
 	[Fact]
+	public void ComputeIncrementalDoublonPlan_preserves_admin_confirmed_pair_when_yanport_returns_empty_relations()
+	{
+		DateTime d1 = new DateTime(2026, 6, 21);
+		DateTime d2 = new DateTime(2026, 10, 19);
+
+		List<YanportDailyMaintenance.ActiveRow> actives = new List<YanportDailyMaintenance.ActiveRow>
+		{
+			new("master-69c", "A", d1, d1, d1, null),
+			new("child-101", "A", d2, d2, d2, "master-69c"),
+		};
+
+		HashSet<string> queried = new HashSet<string>(StringComparer.Ordinal) { "child-101" };
+		Dictionary<string, IReadOnlyList<string>> related = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+		{
+			["child-101"] = Array.Empty<string>()
+		};
+		HashSet<string> confirmed = new HashSet<string>(StringComparer.Ordinal)
+		{
+			ApiPerleRare.Application.Doublons.DoublonReviewLogic.CanonicalPairKey("master-69c", "child-101"),
+		};
+
+		YanportDoublonSync.SyncPlan plan = YanportDailyMaintenance.ComputeIncrementalDoublonPlan(
+			actives,
+			closedIds: new HashSet<string>(StringComparer.Ordinal),
+			queriedIds: queried,
+			relatedById: related,
+			rejectedPairKeys: null,
+			confirmedPairKeys: confirmed);
+
+		Assert.Equal(1, plan.ClustersCount);
+		Assert.Empty(plan.ToClear);
+		Assert.Empty(plan.ToLink);
+	}
+
+	[Fact]
 	public void Sql_and_guards_are_safe()
 	{
 		Assert.Contains("IFNULL(P_EstRattrapage, 0) <> 4", YanportDailyMaintenance.SelectActiveSql);

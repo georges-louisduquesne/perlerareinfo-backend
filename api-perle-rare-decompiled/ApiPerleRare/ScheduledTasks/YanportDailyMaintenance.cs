@@ -207,7 +207,8 @@ internal static class YanportDailyMaintenance
 		IReadOnlySet<string> closedIds,
 		IReadOnlySet<string> queriedIds,
 		IReadOnlyDictionary<string, IReadOnlyList<string>> relatedById,
-		IReadOnlySet<string> rejectedPairKeys = null)
+		IReadOnlySet<string> rejectedPairKeys = null,
+		IReadOnlySet<string> confirmedPairKeys = null)
 	{
 		YanportDoublonSync.SyncPlan plan = new YanportDoublonSync.SyncPlan();
 		if (allActives == null || allActives.Count == 0)
@@ -223,6 +224,16 @@ internal static class YanportDailyMaintenance
 			}
 			string key = DoublonReviewLogic.CanonicalPairKey(a, b);
 			return !string.IsNullOrEmpty(key) && rejectedPairKeys.Contains(key);
+		}
+
+		bool IsConfirmed(string a, string b)
+		{
+			if (confirmedPairKeys == null || confirmedPairKeys.Count == 0)
+			{
+				return false;
+			}
+			string key = DoublonReviewLogic.CanonicalPairKey(a, b);
+			return !string.IsNullOrEmpty(key) && confirmedPairKeys.Contains(key);
 		}
 
 		Dictionary<string, YanportDoublonSync.ActiveProperty> byId = new Dictionary<string, YanportDoublonSync.ActiveProperty>(StringComparer.Ordinal);
@@ -258,13 +269,13 @@ internal static class YanportDailyMaintenance
 			}
 
 			// Si ce bien a été interrogé aujourd'hui et que Yanport confirme explicitement 0 relation,
-			// on ne reprend pas son ancien lien (un autre voisin interrogé peut encore le relier à l'étape 3).
+			// on ne reprend pas son ancien lien — sauf s'il a été confirmé par l'Admin ou l'auto-dédoublonnage.
 			bool explicitlyNoRelations = queriedIds != null
 				&& queriedIds.Contains(prop.PropertyId)
 				&& relatedById != null
 				&& relatedById.TryGetValue(prop.PropertyId, out IReadOnlyList<string> freshRel)
 				&& (freshRel == null || freshRel.Count == 0);
-			if (explicitlyNoRelations)
+			if (explicitlyNoRelations && !IsConfirmed(prop.PropertyId, curParent))
 			{
 				continue;
 			}
