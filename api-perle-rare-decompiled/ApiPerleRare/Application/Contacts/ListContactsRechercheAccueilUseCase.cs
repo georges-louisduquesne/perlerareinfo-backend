@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Abstractions;
@@ -87,9 +89,14 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		{
 			return cached;
 		}
-		ContactsRechercheEx[] res = (await _listEx.Execute(null, where, null, 0, 0, applyFilter, userLogin, leanForAccueil: true)).ToArray();
+		// Identifiants seuls : la liste accueil a déjà chargé les fiches. Repartir
+		// des contacts (pas d'un scan de property_contact) puis IN sur PC_RefContact.
+		IQueryable<ContactsRecherche> query = _context.ContactsRecherche.AsNoTracking();
+		query = ListContactsRechercheExUseCase.ApplyDefaultFilter(query, applyFilter, userLogin);
+		query = EFHelper<ContactsRecherche>.Apply(query, where, null, 0, 0, null);
+		List<uint> ids = await query.Select((ContactsRecherche c) => c.CRefContact).ToListAsync(Stop);
 		List<AccueilAnnonceNonLueRow> rows = new List<AccueilAnnonceNonLueRow>();
-		if (res.Length == 0)
+		if (ids.Count == 0)
 		{
 			_cache.Set(cacheKey, rows, AccueilListCache.Ttl);
 			return rows;
@@ -99,7 +106,6 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 		{
 			await c.OpenAsync(Stop);
 		}
-		string ids = string.Join(",", res.Select((ContactsRechercheEx x) => x.CRefContact));
 		rows = await ReadAnnoncesNonLues(c, ids, Stop);
 		_cache.Set(cacheKey, rows, AccueilListCache.Ttl);
 		return rows;
@@ -124,45 +130,79 @@ public sealed class ListContactsRechercheAccueilUseCase : IListContactsRecherche
 	}
 
 	/// <summary>
+	/// Un IN trop long repasse en scan de property_contact (569k lignes).
+	/// 80 identifiants restent un range sur IX_property_contact_non_vus.
+	/// </summary>
+	internal const int AnnonceContactChunk = 80;
+
+	private static readonly Regex IdListPattern = new Regex("^[0-9]+(,[0-9]+)*$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+	internal static IEnumerable<string> ChunkIdLists(IReadOnlyList<uint> ids, int chunkSize)
+	{
+		if (ids == null || ids.Count == 0 || chunkSize <= 0)
+		{
+			yield break;
+		}
+		for (int i = 0; i < ids.Count; i += chunkSize)
+		{
+			int count = Math.Min(chunkSize, ids.Count - i);
+			string[] parts = new string[count];
+			for (int j = 0; j < count; j++)
+			{
+				parts[j] = ids[i + j].ToString(CultureInfo.InvariantCulture);
+			}
+			yield return string.Join(",", parts);
+		}
+	}
+
+	/// <summary>
 	/// L'accueil n'affiche que le nombre de non lues (et conserve la date).
 	/// Les compteurs lus / demi / étoile / total restent à 0 : cinq DISTINCT sur le même regroupement dominaient l'appel.
+	/// USE INDEX empêche le scan des 569k liens quand la liste d'identifiants grandit.
 	/// </summary>
 	internal static string BuildAnnoncesStatsSql(string ids)
 	{
+		if (string.IsNullOrWhiteSpace(ids) || !IdListPattern.IsMatch(ids))
+		{
+			throw new ArgumentException("Liste d'identifiants de contacts invalide.", nameof(ids));
+		}
 		return $@"
 SELECT pc.PC_RefContact,
   COUNT(DISTINCT CASE WHEN pc.PC_Vu = 0 THEN COALESCE(NULLIF(p.P_DoublonPropertyId, ''), p.P_PropertyId) END) AS nonlus,
   MIN(p.P_DateCreation) AS max_aff
-FROM property_contact pc
+FROM property_contact pc USE INDEX (IX_property_contact_non_vus)
 INNER JOIN property p ON pc.PC_PropertyId=p.P_PropertyId
 WHERE pc.PC_RefContact IN ({ids}) AND p.P_DateFin IS NULL AND pc.PC_Actif=1
 GROUP BY pc.PC_RefContact";
 	}
 
-	private static async Task<List<AccueilAnnonceNonLueRow>> ReadAnnoncesNonLues(DbConnection c, string ids, CancellationToken cancellationToken)
+	private static async Task<List<AccueilAnnonceNonLueRow>> ReadAnnoncesNonLues(DbConnection c, IReadOnlyList<uint> ids, CancellationToken cancellationToken)
 	{
 		List<AccueilAnnonceNonLueRow> rows = new List<AccueilAnnonceNonLueRow>();
-		await using DbCommand cmd = c.CreateCommand();
-		cmd.CommandText = BuildAnnoncesStatsSql(ids);
-		RequestAbort.Bind(cancellationToken, cmd.Cancel);
-		await using DbDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
-		while (await reader.ReadAsync(cancellationToken))
+		foreach (string idList in ChunkIdLists(ids, AnnonceContactChunk))
 		{
-			if (reader.IsDBNull(1))
+			await using DbCommand cmd = c.CreateCommand();
+			cmd.CommandText = BuildAnnoncesStatsSql(idList);
+			RequestAbort.Bind(cancellationToken, cmd.Cancel);
+			await using DbDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken);
+			while (await reader.ReadAsync(cancellationToken))
 			{
-				continue;
+				if (reader.IsDBNull(1))
+				{
+					continue;
+				}
+				int nb = reader.GetInt32(1);
+				if (nb <= 0)
+				{
+					continue;
+				}
+				rows.Add(new AccueilAnnonceNonLueRow
+				{
+					CRefContact = Convert.ToUInt32(reader.GetValue(0)),
+					Nb = nb,
+					Date = reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+				});
 			}
-			int nb = reader.GetInt32(1);
-			if (nb <= 0)
-			{
-				continue;
-			}
-			rows.Add(new AccueilAnnonceNonLueRow
-			{
-				CRefContact = Convert.ToUInt32(reader.GetValue(0)),
-				Nb = nb,
-				Date = reader.IsDBNull(2) ? null : reader.GetDateTime(2),
-			});
 		}
 		return rows;
 	}

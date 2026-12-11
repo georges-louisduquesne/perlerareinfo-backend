@@ -93,20 +93,63 @@ public class ClientLastVisitQueryTests
 	{
 		using ApplicationDbContext ctx = Create();
 		DateTime today = new DateTime(2026, 12, 3);
-		IQueryable<Evenements> filtered = ctx.Evenements.AsNoTracking().Where((Evenements e) =>
-			e.EStatut == 1
-			&& e.EDate < today
-			&& (e.ERefContactNavigation.CStatut == "CLIENT ACTIF" || e.ERefContactNavigation.CStatut == "CLIENT MORT"));
-		string sql = ClientLastVisitQuery.TopOfType(filtered, "RV VISITE CLIENT", 10)
-			.Select((Evenements e) => e.ERefEvenement)
+		IQueryable<Evenements> datedActive = ctx.Evenements.AsNoTracking().Where((Evenements e) =>
+			e.EStatut == 1 && e.EDate < today);
+		string sql = ClientLastVisitQuery.TopOfType(datedActive, "RV VISITE CLIENT", 10)
+			.Select((Evenements e) => new { e.ERefEvenement, e.EDate, e.ERefContact })
 			.ToQueryString();
 
 		Assert.Contains("LIMIT", sql);
 		Assert.Contains("RV VISITE CLIENT", sql);
 		Assert.Contains("E_Date", sql);
+		Assert.DoesNotContain("contacts_recherche", sql, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("biens", sql, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("intermediaires_directs", sql, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("COUNT(", sql, StringComparison.OrdinalIgnoreCase);
+	}
+
+	[Fact]
+	public void Next_window_keeps_the_same_date_order_with_an_offset()
+	{
+		using ApplicationDbContext ctx = Create();
+		DateTime today = new DateTime(2026, 12, 3);
+		IQueryable<Evenements> datedActive = ctx.Evenements.AsNoTracking().Where((Evenements e) =>
+			e.EStatut == 1 && e.EDate < today);
+		string sql = ClientLastVisitQuery.TopOfType(datedActive, "RV VISITE SEUL", 40, 40)
+			.Select((Evenements e) => e.ERefEvenement)
+			.ToQueryString();
+
+		Assert.Contains("OFFSET", sql);
+		Assert.Contains("RV VISITE SEUL", sql);
+		Assert.DoesNotContain("contacts_recherche", sql, StringComparison.OrdinalIgnoreCase);
+	}
+
+	[Fact]
+	public void Candidate_window_covers_a_few_non_client_visits()
+	{
+		Assert.Equal(0, ClientLastVisitQuery.CandidateWindow(0));
+		Assert.Equal(40, ClientLastVisitQuery.CandidateWindow(10));
+		Assert.Equal(320, ClientLastVisitQuery.MaxCandidatesPerType(10));
+	}
+
+	[Fact]
+	public void Home_contact_keeps_active_and_dead_clients_only()
+	{
+		Assert.True(ClientLastVisitQuery.AcceptsHomeContact("CLIENT ACTIF", false, null, null, null, null, null, null, null));
+		Assert.True(ClientLastVisitQuery.AcceptsHomeContact("CLIENT MORT", false, "x", null, null, null, null, null, null));
+		Assert.False(ClientLastVisitQuery.AcceptsHomeContact("PROSPECT ACTIF", false, null, null, null, null, null, null, null));
+		Assert.False(ClientLastVisitQuery.AcceptsHomeContact(null, false, null, null, null, null, null, null, null));
+	}
+
+	[Fact]
+	public void Filtered_home_keeps_a_visit_when_the_login_is_any_role()
+	{
+		Assert.True(ClientLastVisitQuery.AcceptsHomeContact(
+			"CLIENT ACTIF", true, "ada", null, null, null, "Ada", null, null));
+		Assert.False(ClientLastVisitQuery.AcceptsHomeContact(
+			"CLIENT ACTIF", true, "ada", "bob", null, null, null, null, null));
+		Assert.True(ClientLastVisitQuery.AcceptsHomeContact(
+			"CLIENT MORT", true, "", "bob", null, null, null, null, null));
 	}
 
 	private static ApplicationDbContext Create()

@@ -31,7 +31,7 @@ public sealed class ListClientLastEvenementsUseCase : IListClientLastEvenementsU
 		string[] clientLastTypes = await EventTypeCache.GetClientLastTypes(_cache, _context);
 		if (clientLastTypes.Length > 0 && ClientLastVisitQuery.SkipsFullHistoryCount(query))
 		{
-			return await LoadRecentPage(evenements, clientLastTypes, query.Take);
+			return await LoadRecentPage(clientLastTypes, query.Take, userLogin, applyNegociateurFilter);
 		}
 		if (clientLastTypes.Length != 0)
 		{
@@ -40,18 +40,75 @@ public sealed class ListClientLastEvenementsUseCase : IListClientLastEvenementsU
 		return await EFHelper<ClientLastEvenements>.Select(Project(evenements), query.Where, query.OrderBy, query.Take, query.Skip, query.Select);
 	}
 
-	private async Task<SelectResult<ClientLastEvenements>> LoadRecentPage(IQueryable<Evenements> evenements, string[] types, int take)
+	private async Task<SelectResult<ClientLastEvenements>> LoadRecentPage(string[] types, int take, string userLogin, bool applyNegociateurFilter)
 	{
+		bool restrictToUser = applyNegociateurFilter && !string.IsNullOrEmpty(userLogin);
+		IQueryable<Evenements> source = restrictToUser ? Filtered(userLogin, true) : DatedActive();
 		var found = new List<(int Id, DateTime Date)>();
 		foreach (string typeName in types)
 		{
 			string type = typeName;
-			var page = await ClientLastVisitQuery.TopOfType(evenements, type, take)
-				.Select((Evenements e) => new { e.ERefEvenement, e.EDate })
-				.ToListAsync();
-			foreach (var row in page)
+			if (restrictToUser)
 			{
-				found.Add((row.ERefEvenement, row.EDate));
+				var own = await ClientLastVisitQuery.TopOfType(source, type, take)
+					.Select((Evenements e) => new { e.ERefEvenement, e.EDate })
+					.ToListAsync();
+				foreach (var row in own)
+				{
+					found.Add((row.ERefEvenement, row.EDate));
+				}
+				continue;
+			}
+			int window = ClientLastVisitQuery.CandidateWindow(take);
+			int max = ClientLastVisitQuery.MaxCandidatesPerType(take);
+			int skip = 0;
+			int kept = 0;
+			while (kept < take && skip < max)
+			{
+				var page = await ClientLastVisitQuery.TopOfType(source, type, window, skip)
+					.Select((Evenements e) => new { e.ERefEvenement, e.EDate, e.ERefContact })
+					.ToListAsync();
+				if (page.Count == 0)
+				{
+					break;
+				}
+				skip += page.Count;
+				uint[] contactIds = page
+					.Where((row) => row.ERefContact.HasValue)
+					.Select((row) => row.ERefContact.Value)
+					.Distinct()
+					.ToArray();
+				Dictionary<uint, ClientLastContactRow> gates = await LoadContactGates(contactIds);
+				foreach (var row in page)
+				{
+					if (!row.ERefContact.HasValue || !gates.TryGetValue(row.ERefContact.Value, out ClientLastContactRow gate))
+					{
+						continue;
+					}
+					if (!ClientLastVisitQuery.AcceptsHomeContact(
+						gate.Statut,
+						false,
+						null,
+						gate.Negociateur,
+						gate.Negociateur2,
+						gate.Conseiller,
+						gate.Conseiller2,
+						gate.Apporteur,
+						gate.Apporteur2))
+					{
+						continue;
+					}
+					found.Add((row.ERefEvenement, row.EDate));
+					kept++;
+					if (kept >= take)
+					{
+						break;
+					}
+				}
+				if (page.Count < window)
+				{
+					break;
+				}
 			}
 		}
 		int[] ids = ClientLastVisitQuery.MergeTopIds(found, take);
@@ -82,12 +139,43 @@ public sealed class ListClientLastEvenementsUseCase : IListClientLastEvenementsU
 		};
 	}
 
+	private async Task<Dictionary<uint, ClientLastContactRow>> LoadContactGates(uint[] contactIds)
+	{
+		if (contactIds == null || contactIds.Length == 0)
+		{
+			return new Dictionary<uint, ClientLastContactRow>();
+		}
+		List<ClientLastContactRow> rows = await _context.ContactsRecherche.AsNoTracking()
+			.Where((ContactsRecherche c) => contactIds.Contains(c.CRefContact))
+			.Select((ContactsRecherche c) => new ClientLastContactRow
+			{
+				Id = c.CRefContact,
+				Statut = c.CStatut,
+				Negociateur = c.CNegociateur,
+				Negociateur2 = c.C2emeNegociateur,
+				Conseiller = c.CNomFamilleConseiller,
+				Conseiller2 = c.C2emeConseiller,
+				Apporteur = c.CApporteur,
+				Apporteur2 = c.C2emeApporteur,
+			})
+			.ToListAsync();
+		return rows.ToDictionary((row) => row.Id);
+	}
+
+	/// <summary>
+	/// Événements passés encore actifs, sans jointure. L'accueil admin s'arrête
+	/// sur l'index (type, statut, date) puis vérifie le contact sur cette page.
+	/// </summary>
+	private IQueryable<Evenements> DatedActive()
+	{
+		DateTime today = DateTime.Today;
+		return _context.Evenements.AsNoTracking()
+			.Where((Evenements e) => e.EStatut == 1 && e.EDate < today);
+	}
+
 	private IQueryable<Evenements> Filtered(string userLogin, bool applyNegociateurFilter)
 	{
-		IQueryable<Evenements> evenements = _context.Evenements.AsNoTracking();
-		evenements = evenements.Where((Evenements q) => q.EStatut == 1);
-		DateTime today = DateTime.Today;
-		evenements = evenements.Where((Evenements e) => e.EDate < today);
+		IQueryable<Evenements> evenements = DatedActive();
 		evenements = evenements.Where((Evenements e) => e.ERefContactNavigation.CStatut == "CLIENT ACTIF" || e.ERefContactNavigation.CStatut == "CLIENT MORT");
 		if (applyNegociateurFilter && !string.IsNullOrEmpty(userLogin))
 		{
@@ -124,5 +212,24 @@ public sealed class ListClientLastEvenementsUseCase : IListClientLastEvenementsU
 			INomIntermediaire = e.ERefInterDNavigation.INomIntermediaire,
 			EConseiller_PS = ((e.ERefConseillerNavigation != null) ? e.ERefConseillerNavigation.CpPhotoSignature : null)
 		});
+	}
+
+	private sealed class ClientLastContactRow
+	{
+		public uint Id { get; set; }
+
+		public string Statut { get; set; }
+
+		public string Negociateur { get; set; }
+
+		public string Negociateur2 { get; set; }
+
+		public string Conseiller { get; set; }
+
+		public string Conseiller2 { get; set; }
+
+		public string Apporteur { get; set; }
+
+		public string Apporteur2 { get; set; }
 	}
 }

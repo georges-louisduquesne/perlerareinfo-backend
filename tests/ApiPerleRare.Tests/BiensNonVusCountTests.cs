@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.BiensNonVus;
@@ -53,6 +54,22 @@ public class BiensNonVusCountTests
 		Assert.DoesNotContain(" AS demi", accueilSql);
 		Assert.DoesNotContain(" AS complete", accueilSql);
 		Assert.Contains("p.P_DateFin IS NULL AND pc.PC_Actif=1", accueilSql);
+		Assert.Contains("USE INDEX (IX_property_contact_non_vus)", accueilSql);
+		Assert.Contains("PC_RefContact IN (101,102)", accueilSql);
+	}
+
+	[Fact]
+	public void Annonce_id_chunks_stay_on_the_contact_index()
+	{
+		uint[] ids = Enumerable.Range(1, 100).Select((i) => (uint)i).ToArray();
+		string[] chunks = ListContactsRechercheAccueilUseCase.ChunkIdLists(ids, ListContactsRechercheAccueilUseCase.AnnonceContactChunk).ToArray();
+		Assert.Equal(2, chunks.Length);
+		Assert.Equal(80, chunks[0].Split(',').Length);
+		Assert.Equal(20, chunks[1].Split(',').Length);
+		Assert.StartsWith("1,", chunks[0]);
+		Assert.EndsWith(",100", chunks[1]);
+		Assert.Throws<ArgumentException>(() => ListContactsRechercheAccueilUseCase.BuildAnnoncesStatsSql("1; DROP TABLE evenements"));
+		Assert.Throws<ArgumentException>(() => ListContactsRechercheAccueilUseCase.BuildAnnoncesStatsSql(""));
 	}
 
 	[Fact]
