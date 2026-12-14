@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ApiPerleRare.Application.Catalog;
+using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Application.Tasks;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
@@ -134,8 +135,8 @@ public class TachesController : ControllerBase
 	[HttpGet("{id}")]
 	public async System.Threading.Tasks.Task<ActionResult<Taches>> GetTaches(uint id)
 	{
-		Taches taches = await _context.Taches.FindAsync(id);
-		if (taches == null)
+		Taches taches = await _context.Taches.AsNoTracking().FirstOrDefaultAsync((Taches t) => t.TRef == id);
+		if (!await MayReadTaskAsync(taches))
 		{
 			return NotFound();
 		}
@@ -148,6 +149,11 @@ public class TachesController : ControllerBase
 		if (id != taches.TRef)
 		{
 			return BadRequest();
+		}
+		Taches stored = await _context.Taches.AsNoTracking().FirstOrDefaultAsync((Taches t) => t.TRef == id);
+		if (!await MayReadTaskAsync(stored) || !await MayReadTaskContactAsync(taches.TRefContact, taches.TQui))
+		{
+			return NotFound();
 		}
 		_context.Entry(taches).State = EntityState.Modified;
 		try
@@ -168,6 +174,10 @@ public class TachesController : ControllerBase
 	[HttpPost]
 	public async System.Threading.Tasks.Task<ActionResult<Taches>> PostTaches(Taches taches)
 	{
+		if (taches != null && !await MayReadTaskContactAsync(taches.TRefContact, taches.TQui))
+		{
+			return NotFound();
+		}
 		_context.Taches.Add(taches);
 		await _context.SaveChangesAsync();
 		return CreatedAtAction("GetTaches", new
@@ -179,8 +189,8 @@ public class TachesController : ControllerBase
 	[HttpDelete("{id}")]
 	public async System.Threading.Tasks.Task<ActionResult<Taches>> DeleteTaches(uint id)
 	{
-		Taches taches = await _context.Taches.FindAsync(id);
-		if (taches == null)
+		Taches taches = await _context.Taches.FirstOrDefaultAsync((Taches t) => t.TRef == id);
+		if (!await MayReadTaskAsync(taches))
 		{
 			return NotFound();
 		}
@@ -192,6 +202,29 @@ public class TachesController : ControllerBase
 	private bool TachesExists(uint id)
 	{
 		return _context.Taches.Any((Taches e) => e.TRef == id);
+	}
+
+	private async System.Threading.Tasks.Task<bool> MayReadTaskAsync(Taches task)
+	{
+		if (task == null)
+		{
+			return false;
+		}
+		return await MayReadTaskContactAsync(task.TRefContact, task.TQui);
+	}
+
+	private async System.Threading.Tasks.Task<bool> MayReadTaskContactAsync(uint contactId, string assignee)
+	{
+		if (!_userSessionService.Filter)
+		{
+			return true;
+		}
+		ContactsRecherche contact = null;
+		if (contactId != 0)
+		{
+			contact = await _context.ContactsRecherche.AsNoTracking().FirstOrDefaultAsync((ContactsRecherche c) => c.CRefContact == contactId);
+		}
+		return ContactReadAccess.AllowsTask(_userSessionService.Filter, this.GetUserLogin(), contactId, assignee, contact);
 	}
 
 	private static EntityQuery ToQuery(string select, string where, string orderby, int skip, int take)

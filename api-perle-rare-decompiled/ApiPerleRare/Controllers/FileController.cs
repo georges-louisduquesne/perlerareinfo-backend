@@ -1,4 +1,6 @@
+using System.Threading.Tasks;
 using ApiPerleRare.Application.Files;
+using ApiPerleRare.Helpers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -15,11 +17,17 @@ public class FileController : ControllerBase
 
 	private readonly IFileStorage _storage;
 
-	public FileController(IUploadFileUseCase upload, IDownloadFileUseCase download, IFileStorage storage)
+	private readonly ContactFileDownloadGuard _files;
+
+	private readonly IUserSessionService _userSession;
+
+	public FileController(IUploadFileUseCase upload, IDownloadFileUseCase download, IFileStorage storage, ContactFileDownloadGuard files, IUserSessionService userSession)
 	{
 		_upload = upload;
 		_download = download;
 		_storage = storage;
+		_files = files;
+		_userSession = userSession;
 	}
 
 	[HttpPost]
@@ -31,8 +39,16 @@ public class FileController : ControllerBase
 
 	[HttpPost]
 	[Route("Download")]
-	public FileDownloadResponse Download(FileDownloadRequest request)
+	public async Task<FileDownloadResponse> Download(FileDownloadRequest request)
 	{
+		if (!await _files.AllowsAsync(request?.FileName, _userSession.Filter, this.GetUserLogin(), this.GetUserId(), HttpContext.RequestAborted))
+		{
+			return new FileDownloadResponse
+			{
+				IsSuccess = false,
+				Errors = ClientError.Generic
+			};
+		}
 		return _download.Execute(request);
 	}
 

@@ -204,6 +204,7 @@ public class Startup
 		services.AddSingleton<IFileStorage, LocalFileStorage>();
 		services.AddScoped<IUploadFileUseCase, UploadFileUseCase>();
 		services.AddScoped<IDownloadFileUseCase, DownloadFileUseCase>();
+		services.AddScoped<ContactFileDownloadGuard>();
 		services.AddScoped<ImportAgencyLogoUseCase>();
 		services.AddScoped<ImportNetworkLogoUseCase>();
 		services.AddScoped<UpdateAgentPhotoUseCase>();

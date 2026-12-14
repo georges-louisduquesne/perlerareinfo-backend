@@ -568,7 +568,11 @@ public class SearchService : ISearchService
 		while (await reader.ReadAsync(ct).ConfigureAwait(false))
 		{
 			read++;
-			rows.Rows.Add((reader.GetInt32(0), BuildResult(reader, config, query)));
+			SelectResult row = BuildResult(reader, config, query);
+			if (row != null)
+			{
+				rows.Rows.Add((reader.GetInt32(0), row));
+			}
 		}
 		rows.Truncated = read >= limit;
 		return rows;
@@ -673,9 +677,18 @@ public class SearchService : ISearchService
 		return IsInactiveFlag(reader.GetValue(index));
 	}
 
+	internal static bool KeepSearchHit(bool hasAccess)
+	{
+		return hasAccess;
+	}
+
 	private static SelectResult BuildResult(MySqlDataReader reader, SearchConfig config, SearchQuery query)
 	{
 		bool hasAccess = config.HasAccessFieldIndex <= 0 || reader.GetBoolean(config.HasAccessFieldIndex);
+		if (!KeepSearchHit(hasAccess))
+		{
+			return null;
+		}
 		bool rowInactive = ReaderInactive(reader, config.InactiveFieldIndex);
 		string url = config.Url.Eval(reader);
 		return new SelectResult
@@ -717,11 +730,15 @@ public class SearchService : ISearchService
 					int id = reader.GetInt32(0);
 					if (!ids.Contains(id))
 					{
-						res.Add(BuildResult(reader, config, query));
 						ids.Add(id);
-						if (res.Count == max)
+						SelectResult row = BuildResult(reader, config, query);
+						if (row != null)
 						{
-							break;
+							res.Add(row);
+							if (res.Count == max)
+							{
+								break;
+							}
 						}
 					}
 				}

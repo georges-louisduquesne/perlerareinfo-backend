@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Catalog;
+using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Application.Events;
 using ApiPerleRare.Application.Mail;
 using ApiPerleRare.Helpers;
@@ -101,7 +102,10 @@ public class EvenementsController : ControllerBase
 	{
 		try
 		{
-			return await _contactEvenements.Execute(ToQuery(select, where, orderby, skip, take));
+			return await _contactEvenements.Execute(
+				ToQuery(select, where, orderby, skip, take),
+				_userSessionService.Filter ? this.GetUserLogin() : null,
+				_userSessionService.Filter);
 		}
 		catch (Exception ex)
 		{
@@ -254,7 +258,7 @@ public class EvenementsController : ControllerBase
 			ToQuery(null, $"ERefEvenement eq {id}", null, 0, 0),
 			null,
 			_userSessionService.Filter ? this.GetUserLogin() : null,
-			_userSessionService.Filter)).Single();
+			_userSessionService.Filter)).FirstOrDefault();
 		if (evenements == null)
 		{
 			return NotFound();
@@ -268,6 +272,13 @@ public class EvenementsController : ControllerBase
 		if (id != evenements.ERefEvenement)
 		{
 			return BadRequest();
+		}
+		Evenements stored = await _context.Evenements.AsNoTracking().FirstOrDefaultAsync((Evenements e) => e.ERefEvenement == id);
+		if (stored == null
+			|| !await MayReadLinkedContactAsync(stored.ERefContact)
+			|| !await MayReadLinkedContactAsync(evenements.ERefContact))
+		{
+			return NotFound();
 		}
 		_context.Entry(evenements).State = EntityState.Modified;
 		try
@@ -291,6 +302,10 @@ public class EvenementsController : ControllerBase
 	{
 		try
 		{
+			if (evenements != null && !await MayReadLinkedContactAsync(evenements.ERefContact))
+			{
+				return NotFound();
+			}
 			if (!evenements.EDateCreation.HasValue)
 			{
 				evenements.EDateCreation = DateTime.Now;
@@ -317,7 +332,7 @@ public class EvenementsController : ControllerBase
 	public async Task<ActionResult<Evenements>> DeleteEvenements(int id)
 	{
 		Evenements evenements = await _context.Evenements.FindAsync(id);
-		if (evenements == null)
+		if (evenements == null || !await MayReadLinkedContactAsync(evenements.ERefContact))
 		{
 			return NotFound();
 		}
@@ -329,6 +344,11 @@ public class EvenementsController : ControllerBase
 	private bool EvenementsExists(int id)
 	{
 		return _context.Evenements.Any((Evenements e) => e.ERefEvenement == id);
+	}
+
+	private Task<bool> MayReadLinkedContactAsync(uint? contactId)
+	{
+		return ContactReadLookup.MayReadAsync(_context, _userSessionService.Filter, this.GetUserLogin(), contactId, HttpContext.RequestAborted);
 	}
 
 	[HttpGet("OffresEnCours")]

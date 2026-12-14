@@ -37,4 +37,36 @@ public class ContactReadAccessTests
 		Assert.False(ContactReadAccess.Allows(true, "", null, null, null, null, null, null));
 		Assert.False(ContactReadAccess.Allows(true, null, "CBLANCHARD", null, null, null, null, null));
 	}
+
+	[Fact]
+	public void Un_evenement_sans_contact_reste_visible_un_contact_hors_perimetre_non()
+	{
+		Assert.True(ContactReadAccess.AllowsLinkedContact(true, "CBLANCHARD", null, null));
+		Assert.True(ContactReadAccess.AllowsLinkedContact(true, "CBLANCHARD", 0, null));
+		Assert.False(ContactReadAccess.AllowsLinkedContact(true, "CBLANCHARD", 12, null));
+		ContactsRecherche own = new ContactsRecherche { CNegociateur = "CBLANCHARD" };
+		Assert.True(ContactReadAccess.AllowsLinkedContact(true, "CBLANCHARD", 12, own));
+		Assert.True(ContactReadAccess.AllowsLinkedContact(false, "CBLANCHARD", 12, null));
+	}
+
+	[Fact]
+	public void Une_tache_sans_contact_nest_visible_que_par_son_assignataire()
+	{
+		Assert.True(ContactReadAccess.AllowsTask(true, "CBLANCHARD", 0, "cblanchard", null));
+		Assert.False(ContactReadAccess.AllowsTask(true, "CBLANCHARD", 0, "AUTRE", null));
+		Assert.False(ContactReadAccess.AllowsTask(true, "CBLANCHARD", 12, "CBLANCHARD", null));
+		Assert.True(ContactReadAccess.AllowsTask(false, "CBLANCHARD", 12, "AUTRE", null));
+	}
+
+	[Fact]
+	public void Un_mail_sans_contact_reste_a_son_auteur()
+	{
+		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, null, 7, null, null));
+		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, 0, null, 7, null));
+		Assert.False(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, null, 8, 9, null));
+		Assert.False(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, 12, 7, 7, null));
+		ContactsRecherche own = new ContactsRecherche { CNomFamilleConseiller = "CBLANCHARD" };
+		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, 12, 8, 9, own));
+		Assert.True(ContactReadAccess.AllowsMail(false, "CBLANCHARD", 7, 12, 8, 9, null));
+	}
 }

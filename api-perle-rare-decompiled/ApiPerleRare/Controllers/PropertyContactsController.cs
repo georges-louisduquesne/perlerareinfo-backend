@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Application.Events;
 using ApiPerleRare.Application.PropertyContacts;
 using ApiPerleRare.Helpers;
@@ -48,10 +49,13 @@ public class PropertyContactsController : ControllerBase
 
 	private readonly ILogger<PropertyContactsController> _logger;
 
-	public PropertyContactsController(ApplicationDbContext context, ILogger<PropertyContactsController> logger)
+	private readonly IUserSessionService _userSessionService;
+
+	public PropertyContactsController(ApplicationDbContext context, ILogger<PropertyContactsController> logger, IUserSessionService userSessionService)
 	{
 		_context = context;
 		_logger = logger;
+		_userSessionService = userSessionService;
 	}
 
 	[HttpGet]
@@ -60,6 +64,10 @@ public class PropertyContactsController : ControllerBase
 	{
 		try
 		{
+			if (contactRef <= 0 || contactRef > uint.MaxValue || !await MayReadContactAsync((uint)contactRef))
+			{
+				return NotFound();
+			}
 			IQueryable<PropertyContact> query = _context.PropertyContact.Where((PropertyContact pc) => (long)pc.PcRefContact == contactRef);
 			SelectResult<PropertyContact> res = await EFHelper<PropertyContact>.Select(query, where, orderby, take, skip, select, (IQueryable<PropertyContact> q) => q.Include((PropertyContact p) => p.PcProperty));
 			SelectResult<PropertyContactEx> res2 = new SelectResult<PropertyContactEx>
@@ -129,9 +137,13 @@ public class PropertyContactsController : ControllerBase
 		long contactRef,
 		[FromBody] ContactSharedIndicatorsRequest body)
 	{
-		if (contactRef <= 0)
+		if (contactRef <= 0 || contactRef > uint.MaxValue)
 		{
 			return BadRequest();
+		}
+		if (!await MayReadContactAsync((uint)contactRef))
+		{
+			return NotFound();
 		}
 		try
 		{
@@ -151,14 +163,31 @@ public class PropertyContactsController : ControllerBase
 	[HttpGet]
 	public async Task<ActionResult<IEnumerable<PropertyContact>>> GetPropertyContact()
 	{
-		return (await _context.PropertyContact.ToListAsync());
+		if (!_userSessionService.Filter)
+		{
+			return await _context.PropertyContact.AsNoTracking().ToListAsync();
+		}
+		string login = this.GetUserLogin();
+		if (string.IsNullOrEmpty(login))
+		{
+			return Array.Empty<PropertyContact>();
+		}
+		return await _context.PropertyContact.AsNoTracking()
+			.Where((PropertyContact pc) => _context.ContactsRecherche.Any((ContactsRecherche c) => c.CRefContact == pc.PcRefContact
+				&& (c.CApporteur == login
+					|| c.C2emeApporteur == login
+					|| c.CNegociateur == login
+					|| c.C2emeNegociateur == login
+					|| c.CNomFamilleConseiller == login
+					|| c.C2emeConseiller == login)))
+			.ToListAsync();
 	}
 
 	[HttpGet("{id}")]
 	public async Task<ActionResult<PropertyContact>> GetPropertyContact(uint id)
 	{
-		PropertyContact propertyContact = await _context.PropertyContact.FindAsync(id);
-		if (propertyContact == null)
+		PropertyContact propertyContact = await _context.PropertyContact.AsNoTracking().FirstOrDefaultAsync((PropertyContact p) => p.PcId == id);
+		if (propertyContact == null || !await MayReadContactAsync(propertyContact.PcRefContact))
 		{
 			return NotFound();
 		}
@@ -171,6 +200,11 @@ public class PropertyContactsController : ControllerBase
 		if (id != pc.PcId)
 		{
 			return BadRequest();
+		}
+		PropertyContact stored = await _context.PropertyContact.AsNoTracking().FirstOrDefaultAsync((PropertyContact p) => p.PcId == id);
+		if (stored == null || !await MayReadContactAsync(stored.PcRefContact) || !await MayReadContactAsync(pc.PcRefContact))
+		{
+			return NotFound();
 		}
 		_context.Entry(pc).State = EntityState.Modified;
 		try
@@ -224,6 +258,10 @@ public class PropertyContactsController : ControllerBase
 		{
 			return BadRequest();
 		}
+		if (!await MayReadContactAsync(contactRef))
+		{
+			return NotFound();
+		}
 		try
 		{
 			await _context.Database.ExecuteSqlRawAsync(PropertyContactBulkDelete.DeleteByContactSql, contactRef);
@@ -243,8 +281,8 @@ public class PropertyContactsController : ControllerBase
 	[HttpDelete("{id}")]
 	public async Task<IActionResult> DeletePropertyContact(uint id)
 	{
-		PropertyContact propertyContact = await _context.PropertyContact.FindAsync(id);
-		if (propertyContact == null)
+		PropertyContact propertyContact = await _context.PropertyContact.FirstOrDefaultAsync((PropertyContact p) => p.PcId == id);
+		if (propertyContact == null || !await MayReadContactAsync(propertyContact.PcRefContact))
 		{
 			return NotFound();
 		}
@@ -256,5 +294,14 @@ public class PropertyContactsController : ControllerBase
 	private bool PropertyContactExists(uint id)
 	{
 		return _context.PropertyContact.Any((PropertyContact e) => e.PcId == id);
+	}
+
+	private Task<bool> MayReadContactAsync(uint contactId)
+	{
+		if (contactId == 0)
+		{
+			return Task.FromResult(false);
+		}
+		return ContactReadLookup.MayReadAsync(_context, _userSessionService.Filter, this.GetUserLogin(), contactId, HttpContext.RequestAborted);
 	}
 }

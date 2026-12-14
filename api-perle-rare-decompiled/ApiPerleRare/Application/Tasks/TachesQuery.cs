@@ -8,6 +8,23 @@ internal static class TachesQuery
 {
 	public static IQueryable<Taches> ApplyProspectOption(IQueryable<Taches> query, string option, string userLogin, bool applyQuiFilter)
 	{
+		if (applyQuiFilter)
+		{
+			if (string.IsNullOrEmpty(userLogin))
+			{
+				query = query.Where((Taches t) => false);
+			}
+			else
+			{
+				query = query.Where((Taches t) => (t.TRefContact == 0 && t.TQui == userLogin)
+					|| t.TRefContactNavigation.CApporteur == userLogin
+					|| t.TRefContactNavigation.C2emeApporteur == userLogin
+					|| t.TRefContactNavigation.CNegociateur == userLogin
+					|| t.TRefContactNavigation.C2emeNegociateur == userLogin
+					|| t.TRefContactNavigation.CNomFamilleConseiller == userLogin
+					|| t.TRefContactNavigation.C2emeConseiller == userLogin);
+			}
+		}
 		if (option == "prospects")
 		{
 			if (applyQuiFilter && !string.IsNullOrEmpty(userLogin))

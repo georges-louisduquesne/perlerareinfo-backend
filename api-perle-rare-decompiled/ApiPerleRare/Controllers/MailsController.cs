@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Helpers;
 using ApiPerleRare.Models;
 using ApiPerleRare.Properties;
@@ -26,20 +27,34 @@ public class MailsController : ControllerBase
 
 	private readonly IExchangeService _exchangeService;
 
+	private readonly IUserSessionService _userSessionService;
+
 	private const string _emailRegex = "(?(\")(\".+?(?<!\\\\)\"@)|(([0-9a-z]((\\.(?!\\.))|[-!#\\$%&'\\*\\+/=\\?\\^`\\{\\}\\|~\\w])*)(?<=[0-9a-z])@))(?(\\[)(\\[(\\d{1,3}\\.){3}\\d{1,3}\\])|(([0-9a-z][-0-9a-z]*[0-9a-z]*\\.)+[a-z0-9][\\-a-z0-9]{0,22}[a-z0-9]))";
 
-	public MailsController(ApplicationDbContext context, ILogger<MailsController> logger, IExchangeService exchangeService)
+	public MailsController(ApplicationDbContext context, ILogger<MailsController> logger, IExchangeService exchangeService, IUserSessionService userSessionService)
 	{
 		_context = context;
 		_logger = logger;
 		_exchangeService = exchangeService;
+		_userSessionService = userSessionService;
 	}
 
 	[HttpGet]
 	public async Task<ActionResult<SelectResult<Mails>>> GetMails([FromQuery] string select = null, [FromQuery] string where = null, [FromQuery] string orderby = null, [FromQuery] int skip = 0, [FromQuery] int take = 0)
 	{
-		DbSet<Mails> query = _context.Mails;
+		IQueryable<Mails> query = ApplyMailFilter(_context.Mails);
 		return await EFHelper<Mails>.Select(query, where, orderby, take, skip, select);
+	}
+
+	[HttpGet("{id}")]
+	public async Task<ActionResult<Mails>> GetMail(uint id)
+	{
+		Mails mail = await _context.Mails.AsNoTracking().FirstOrDefaultAsync((Mails m) => m.Id == id);
+		if (!await MayReadMailAsync(mail))
+		{
+			return NotFound();
+		}
+		return mail;
 	}
 
 	[HttpPost]
@@ -50,6 +65,10 @@ public class MailsController : ControllerBase
 			if (mail == null)
 			{
 				return BadRequest();
+			}
+			if (!await MayReadMailAsync(mail))
+			{
+				return NotFound();
 			}
 			mail.Id = 0;
 			if (mail.Createdon == default)
@@ -68,6 +87,44 @@ public class MailsController : ControllerBase
 		{
 			return BadRequest(ex.ToString());
 		}
+	}
+
+	private IQueryable<Mails> ApplyMailFilter(IQueryable<Mails> query)
+	{
+		if (!_userSessionService.Filter)
+		{
+			return query;
+		}
+		string login = this.GetUserLogin();
+		if (string.IsNullOrEmpty(login))
+		{
+			return query.Where((Mails m) => false);
+		}
+		int userId = this.GetUserId();
+		uint me = userId > 0 ? (uint)userId : 0u;
+		return query.Where((Mails m) => ((m.Refcontact == null || m.Refcontact == 0) && me != 0 && (m.Createdby == me || m.Envoyeur == me))
+			|| (m.Refcontact != null && m.Refcontact != 0 && _context.ContactsRecherche.Any((ContactsRecherche c) => c.CRefContact == m.Refcontact
+				&& (c.CApporteur == login
+					|| c.C2emeApporteur == login
+					|| c.CNegociateur == login
+					|| c.C2emeNegociateur == login
+					|| c.CNomFamilleConseiller == login
+					|| c.C2emeConseiller == login))));
+	}
+
+	private async Task<bool> MayReadMailAsync(Mails mail)
+	{
+		if (mail == null)
+		{
+			return false;
+		}
+		ContactsRecherche contact = null;
+		if (_userSessionService.Filter && mail.Refcontact.HasValue && mail.Refcontact.Value != 0)
+		{
+			uint contactId = mail.Refcontact.Value;
+			contact = await _context.ContactsRecherche.AsNoTracking().FirstOrDefaultAsync((ContactsRecherche c) => c.CRefContact == contactId);
+		}
+		return ContactReadAccess.AllowsMail(_userSessionService.Filter, this.GetUserLogin(), this.GetUserId(), mail.Refcontact, mail.Createdby, mail.Envoyeur, contact);
 	}
 
 	private ActionResult<string> SendMail([FromQuery] int mailId, [FromQuery] bool force = false)

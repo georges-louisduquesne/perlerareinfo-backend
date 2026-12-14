@@ -71,18 +71,25 @@ public sealed class ListEvenementsExUseCase : IListEvenementsExUseCase
 
 	private async Task<IQueryable<T>> ApplyDefaultFilter<T>(IQueryable<T> query, string option, string userLogin, bool applyNegociateurFilter) where T : Evenements
 	{
-		if (option == "prospects")
+		if (applyNegociateurFilter)
 		{
-			if (applyNegociateurFilter && !string.IsNullOrEmpty(userLogin))
+			if (string.IsNullOrEmpty(userLogin))
 			{
-				query = query.Where((T e) =>
-					e.ERefContactNavigation.CNegociateur == userLogin
+				query = query.Where((T e) => false);
+			}
+			else
+			{
+				query = query.Where((T e) => e.ERefContact == null || e.ERefContact == 0u
+					|| e.ERefContactNavigation.CApporteur == userLogin
+					|| e.ERefContactNavigation.C2emeApporteur == userLogin
+					|| e.ERefContactNavigation.CNegociateur == userLogin
 					|| e.ERefContactNavigation.C2emeNegociateur == userLogin
 					|| e.ERefContactNavigation.CNomFamilleConseiller == userLogin
-					|| e.ERefContactNavigation.C2emeConseiller == userLogin
-					|| e.ERefContactNavigation.CApporteur == userLogin
-					|| e.ERefContactNavigation.C2emeApporteur == userLogin);
+					|| e.ERefContactNavigation.C2emeConseiller == userLogin);
 			}
+		}
+		if (option == "prospects")
+		{
 			query = query.Where((T e) => e.ERefContactNavigation.CStatut == "PROSPECT ACTIF" || e.ERefContactNavigation.CStatut == "PROSPECT MORT");
 			string[] prospectionTypes = await EventTypeCache.GetProspectionTypes(_cache, _context);
 			if (prospectionTypes.Length != 0)

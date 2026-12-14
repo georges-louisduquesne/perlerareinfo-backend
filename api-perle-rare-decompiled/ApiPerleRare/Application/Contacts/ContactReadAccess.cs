@@ -52,6 +52,57 @@ public static class ContactReadAccess
 			|| Matches(secondConseiller, userLogin);
 	}
 
+	/// <summary>
+	/// Événement sans contact, ou filtre coupé : pas une fiche étrangère.
+	/// Un contact renseigné suit <see cref="Allows(bool, string, ContactsRecherche)"/>.
+	/// </summary>
+	public static bool AllowsLinkedContact(bool applyFilter, string userLogin, uint? contactId, ContactsRecherche contact)
+	{
+		if (!applyFilter)
+		{
+			return true;
+		}
+		if (contactId == null || contactId.Value == 0)
+		{
+			return true;
+		}
+		return Allows(true, userLogin, contact);
+	}
+
+	/// <summary>Tâche : sans contact, seul l'assignataire ; avec contact, les six rôles.</summary>
+	public static bool AllowsTask(bool applyFilter, string userLogin, uint contactId, string assignee, ContactsRecherche contact)
+	{
+		if (!applyFilter)
+		{
+			return true;
+		}
+		if (contactId == 0)
+		{
+			return !string.IsNullOrEmpty(userLogin)
+				&& string.Equals(assignee, userLogin, StringComparison.OrdinalIgnoreCase);
+		}
+		return Allows(true, userLogin, contact);
+	}
+
+	/// <summary>Mail : sans contact, l'auteur ou l'envoyeur ; avec contact, les six rôles.</summary>
+	public static bool AllowsMail(bool applyFilter, string userLogin, int userId, uint? refContact, uint? createdBy, uint? sender, ContactsRecherche contact)
+	{
+		if (!applyFilter)
+		{
+			return true;
+		}
+		if (refContact == null || refContact.Value == 0)
+		{
+			if (userId <= 0)
+			{
+				return false;
+			}
+			uint me = (uint)userId;
+			return createdBy == me || sender == me;
+		}
+		return Allows(true, userLogin, contact);
+	}
+
 	private static bool Matches(string field, string login)
 	{
 		return !string.IsNullOrEmpty(field)

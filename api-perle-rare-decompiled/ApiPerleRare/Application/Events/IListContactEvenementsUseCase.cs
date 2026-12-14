@@ -7,5 +7,5 @@ namespace ApiPerleRare.Application.Events;
 
 public interface IListContactEvenementsUseCase
 {
-	Task<List<ContactEvenements>> Execute(EntityQuery query);
+	Task<List<ContactEvenements>> Execute(EntityQuery query, string userLogin, bool applyFilter);
 }
