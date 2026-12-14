@@ -22,6 +22,7 @@ public static class UserSessionMapper
 			IsNegociateur = user.CpNegociateur,
 			AutoLogin = user.CpAutoLogin,
 			Dispo = user.CpDispo,
+			DispoMission = user.CpDispoMission,
 			Filter = !user.CpAdmin,
 			Email = user.CpMel
 		};

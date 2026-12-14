@@ -19,6 +19,7 @@ public class RefreshSessionUseCaseTests
 			CpNegociateur = true,
 			CpAutoLogin = "abc",
 			CpDispo = 0,
+			CpDispoMission = true,
 			CpMel = "anna@test.local"
 		}, "jwt-refresh");
 		var useCase = new RefreshSessionUseCase(users);
@@ -30,6 +31,7 @@ public class RefreshSessionUseCaseTests
 		Assert.Equal("jwt-refresh", result.Session.Token);
 		Assert.Equal("anna", result.Session.Login);
 		Assert.True(result.Session.IsNegociateur);
+		Assert.True(result.Session.DispoMission);
 	}
 
 	[Fact]

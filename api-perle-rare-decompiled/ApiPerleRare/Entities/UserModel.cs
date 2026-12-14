@@ -20,6 +20,8 @@ public class UserModel
 
 	public sbyte Dispo { get; set; }
 
+	public bool DispoMission { get; set; }
+
 	public bool Filter { get; set; }
 
 	public string Email { get; set; }

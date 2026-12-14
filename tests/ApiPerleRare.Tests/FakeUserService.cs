@@ -42,6 +42,7 @@ internal class FakeUserService : IUserService
 		CpNegociateur = false,
 		CpAutoLogin = "0601001",
 		CpDispo = 1,
+		CpDispoMission = true,
 		CpMel = "jean@test.local"
 	};
 

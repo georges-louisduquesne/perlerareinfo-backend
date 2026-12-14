@@ -50,6 +50,7 @@ public class ContractIntegrationTests : IClassFixture<ApiFactory>
 		Assert.False(root.GetProperty("isNegociateur").GetBoolean());
 		Assert.Equal("0601001", root.GetProperty("autoLogin").GetString());
 		Assert.Equal(1, root.GetProperty("dispo").GetInt32());
+		Assert.True(root.GetProperty("dispoMission").GetBoolean());
 		Assert.True(root.GetProperty("filter").ValueKind is JsonValueKind.True or JsonValueKind.False);
 		Assert.Equal("jean@test.local", root.GetProperty("email").GetString());
 	}
@@ -75,6 +76,7 @@ public class ContractIntegrationTests : IClassFixture<ApiFactory>
 		Assert.InRange((jwt.ValidTo - DateTime.UtcNow).TotalMinutes, JwtTokenFactory.LifetimeMinutes - 2, JwtTokenFactory.LifetimeMinutes + 2);
 		Assert.Contains(jwt.Claims, c => c.Value == "demo");
 		Assert.True(root.GetProperty("isAdmin").GetBoolean());
+		Assert.True(root.GetProperty("dispoMission").GetBoolean());
 		Assert.Equal("jean@test.local", root.GetProperty("email").GetString());
 	}
 
@@ -133,7 +135,7 @@ public class ContractIntegrationTests : IClassFixture<ApiFactory>
 	}
 
 	[Fact]
-	public async Task SwitchDispoMission_rejects_non_admin()
+	public async Task SwitchDispoMission_rejects_another_user_and_allows_admin()
 	{
 		using HttpClient client = _factory.CreateClient();
 		client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestJwt.Create());
@@ -143,6 +145,15 @@ public class ContractIntegrationTests : IClassFixture<ApiFactory>
 		client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestJwt.Create(admin: true));
 		HttpResponseMessage admin = await client.GetAsync("/api/User/SwitchDispoMission/1");
 		Assert.Equal(HttpStatusCode.OK, admin.StatusCode);
+	}
+
+	[Fact]
+	public async Task SwitchDispoMission_allows_the_caller_to_switch_their_own()
+	{
+		using HttpClient client = _factory.CreateClient();
+		client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestJwt.Create());
+		HttpResponseMessage self = await client.GetAsync("/api/User/SwitchDispoMission/42");
+		Assert.Equal(HttpStatusCode.OK, self.StatusCode);
 	}
 
 	[Fact]

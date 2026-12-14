@@ -19,6 +19,7 @@ public class AuthenticateUseCaseTests
 			CpNegociateur = true,
 			CpAutoLogin = "abc",
 			CpDispo = 0,
+			CpDispoMission = true,
 			CpMel = "anna@test.local",
 			CpMotDePasse = "secret-must-not-leak"
 		}, "jwt-1");
@@ -35,6 +36,7 @@ public class AuthenticateUseCaseTests
 		Assert.False(result.Session.IsAdmin);
 		Assert.True(result.Session.IsNegociateur);
 		Assert.True(result.Session.Filter);
+		Assert.True(result.Session.DispoMission);
 		Assert.Equal("anna@test.local", result.Session.Email);
 		string json = System.Text.Json.JsonSerializer.Serialize(result.Session);
 		Assert.DoesNotContain("secret-must-not-leak", json);

@@ -79,9 +79,17 @@ public class UserController : ControllerBase
 	}
 
 	[HttpGet("SwitchDispoMission/{id:int}")]
-	[Authorize(Roles = "Admin")]
-	public bool SwitchDispoMission(int id)
+	[Authorize]
+	public ActionResult<bool> SwitchDispoMission(int id)
 	{
+		if (!User.TryGetId(out int callerId))
+		{
+			return Unauthorized();
+		}
+		if (!DispoMissionAccess.CanSwitch(User.IsInRole("Admin"), callerId, id))
+		{
+			return StatusCode(403);
+		}
 		IPAddress obj = base.Request?.HttpContext?.Connection?.RemoteIpAddress;
 		return _switchDispoMission.Execute(id, obj?.ToString());
 	}
