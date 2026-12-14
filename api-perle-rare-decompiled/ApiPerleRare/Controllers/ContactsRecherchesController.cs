@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using ApiPerleRare.Application.Contacts;
 using ApiPerleRare.Models;
@@ -115,7 +116,7 @@ public class ContactsRecherchesController : ControllerBase
 	public async Task<ActionResult<ContactsRecherche>> GetContactsRecherche(uint id)
 	{
 		ContactsRecherche contactsRecherche = await _getById.Execute(id);
-		if (contactsRecherche == null)
+		if (!ContactReadAccess.Allows(_userSessionService.Filter, this.GetUserLogin(), contactsRecherche))
 		{
 			return NotFound();
 		}
@@ -125,6 +126,10 @@ public class ContactsRecherchesController : ControllerBase
 	[HttpPut("{id}")]
 	public async Task<IActionResult> PutContactsRecherche(uint id, ContactsRecherche contactsRecherche)
 	{
+		if (!await MayReadStoredAsync(id))
+		{
+			return NotFound();
+		}
 		UpdateContactsRechercheStatus status = await _update.Execute(id, contactsRecherche);
 		return status switch
 		{
@@ -152,12 +157,18 @@ public class ContactsRecherchesController : ControllerBase
 	public async Task<ActionResult<ContactsRecherche>> DeleteContactsRecherche(uint id)
 	{
 		ContactsRecherche contactsRecherche = await _context.ContactsRecherche.FindAsync(id);
-		if (contactsRecherche == null)
+		if (!ContactReadAccess.Allows(_userSessionService.Filter, this.GetUserLogin(), contactsRecherche))
 		{
 			return NotFound();
 		}
 		_context.ContactsRecherche.Remove(contactsRecherche);
 		await _context.SaveChangesAsync();
 		return contactsRecherche;
+	}
+
+	private async Task<bool> MayReadStoredAsync(uint id)
+	{
+		ContactsRecherche row = await _context.ContactsRecherche.AsNoTracking().FirstOrDefaultAsync((ContactsRecherche c) => c.CRefContact == id);
+		return ContactReadAccess.Allows(_userSessionService.Filter, this.GetUserLogin(), row);
 	}
 }
