@@ -270,7 +270,10 @@ public sealed class AddAppointmentUseCase : IAddAppointmentUseCase
 			try
 			{
 				ConseillerMailbox callerBox = await _mailboxes.GetByConseillerIdAsync(callerId);
-				await _exchange.DeleteAppointmentFromCpeRefEvenement(callerBox.Email, callerBox.Password, cpeId);
+				if (AppointmentMailboxDelete.ShouldRemoveCallerCopy(callerBox.Email, rendezVous?.RequiredAttendees, rendezVous?.OptionalAttendees))
+				{
+					await _exchange.DeleteAppointmentFromCpeRefEvenement(callerBox.Email, callerBox.Password, cpeId);
+				}
 			}
 			catch
 			{
@@ -293,7 +296,10 @@ public sealed class AddAppointmentUseCase : IAddAppointmentUseCase
 		try
 		{
 			ConseillerMailbox caller = await _mailboxes.GetByConseillerIdAsync(callerId);
-			await _exchange.DeleteAppointmentFromERefEvenement(caller.Email, caller.Password, eventId);
+			if (AppointmentMailboxDelete.ShouldRemoveCallerCopy(caller.Email, rendezVous?.RequiredAttendees, rendezVous?.OptionalAttendees))
+			{
+				await _exchange.DeleteAppointmentFromERefEvenement(caller.Email, caller.Password, eventId);
+			}
 		}
 		catch
 		{
