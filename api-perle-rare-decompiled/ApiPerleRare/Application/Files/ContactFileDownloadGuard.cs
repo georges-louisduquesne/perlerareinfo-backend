@@ -77,7 +77,8 @@ public sealed class ContactFileDownloadGuard
 				Pj3 = m.Pjmanuel3,
 				RefContact = m.Refcontact,
 				CreatedBy = m.Createdby,
-				Sender = m.Envoyeur
+				Sender = m.Envoyeur,
+				State = m.State
 			})
 			.ToListAsync(cancellationToken);
 		uint[] contactIds = mails
@@ -102,7 +103,7 @@ public sealed class ContactFileDownloadGuard
 			{
 				byId.TryGetValue(mail.RefContact.Value, out linked);
 			}
-			if (!ContactReadAccess.AllowsMail(true, userLogin, userId, mail.RefContact, mail.CreatedBy, mail.Sender, linked))
+			if (!ContactReadAccess.AllowsMail(true, userLogin, userId, mail.RefContact, mail.CreatedBy, mail.Sender, linked, mail.State))
 			{
 				allReadable = false;
 			}
@@ -151,5 +152,7 @@ public sealed class ContactFileDownloadGuard
 		public uint? CreatedBy { get; set; }
 
 		public uint? Sender { get; set; }
+
+		public uint State { get; set; }
 	}
 }

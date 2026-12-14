@@ -84,8 +84,12 @@ public static class ContactReadAccess
 		return Allows(true, userLogin, contact);
 	}
 
-	/// <summary>Mail : sans contact, l'auteur ou l'envoyeur ; avec contact, les six rôles.</summary>
-	public static bool AllowsMail(bool applyFilter, string userLogin, int userId, uint? refContact, uint? createdBy, uint? sender, ContactsRecherche contact)
+	/// <summary>
+	/// Mail : le catalogue partagé (State = 2, sans contact) est lisible par tous.
+	/// Un autre mail sans contact reste à son auteur ou son envoyeur.
+	/// Avec contact, les six rôles de la fiche.
+	/// </summary>
+	public static bool AllowsMail(bool applyFilter, string userLogin, int userId, uint? refContact, uint? createdBy, uint? sender, ContactsRecherche contact, uint? state = null)
 	{
 		if (!applyFilter)
 		{
@@ -93,6 +97,10 @@ public static class ContactReadAccess
 		}
 		if (refContact == null || refContact.Value == 0)
 		{
+			if (state == 2)
+			{
+				return true;
+			}
 			if (userId <= 0)
 			{
 				return false;

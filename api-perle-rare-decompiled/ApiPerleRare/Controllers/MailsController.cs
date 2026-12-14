@@ -102,7 +102,8 @@ public class MailsController : ControllerBase
 		}
 		int userId = this.GetUserId();
 		uint me = userId > 0 ? (uint)userId : 0u;
-		return query.Where((Mails m) => ((m.Refcontact == null || m.Refcontact == 0) && me != 0 && (m.Createdby == me || m.Envoyeur == me))
+		return query.Where((Mails m) => ((m.Refcontact == null || m.Refcontact == 0) && m.State == 2)
+			|| ((m.Refcontact == null || m.Refcontact == 0) && me != 0 && (m.Createdby == me || m.Envoyeur == me))
 			|| (m.Refcontact != null && m.Refcontact != 0 && _context.ContactsRecherche.Any((ContactsRecherche c) => c.CRefContact == m.Refcontact
 				&& (c.CApporteur == login
 					|| c.C2emeApporteur == login
@@ -124,7 +125,7 @@ public class MailsController : ControllerBase
 			uint contactId = mail.Refcontact.Value;
 			contact = await _context.ContactsRecherche.AsNoTracking().FirstOrDefaultAsync((ContactsRecherche c) => c.CRefContact == contactId);
 		}
-		return ContactReadAccess.AllowsMail(_userSessionService.Filter, this.GetUserLogin(), this.GetUserId(), mail.Refcontact, mail.Createdby, mail.Envoyeur, contact);
+		return ContactReadAccess.AllowsMail(_userSessionService.Filter, this.GetUserLogin(), this.GetUserId(), mail.Refcontact, mail.Createdby, mail.Envoyeur, contact, mail.State);
 	}
 
 	private ActionResult<string> SendMail([FromQuery] int mailId, [FromQuery] bool force = false)

@@ -69,4 +69,15 @@ public class ContactReadAccessTests
 		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, 12, 8, 9, own));
 		Assert.True(ContactReadAccess.AllowsMail(false, "CBLANCHARD", 7, 12, 8, 9, null));
 	}
+
+	[Fact]
+	public void Un_modele_partage_sans_contact_est_propose_a_tous_les_conseillers()
+	{
+		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, null, 0, 0, null, 2));
+		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, 0, null, null, null, 2));
+		Assert.True(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, null, 8, 9, null, 2));
+		Assert.False(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, null, 0, 0, null, 6));
+		Assert.False(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, null, 8, 9, null, 1));
+		Assert.False(ContactReadAccess.AllowsMail(true, "CBLANCHARD", 7, 12, 0, 0, null, 2));
+	}
 }
