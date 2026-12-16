@@ -100,6 +100,9 @@ internal static class ReseauxSociauxLogic
 
 	internal const int PostsPerNetwork = 6;
 
+	/// <summary>Plafond de comptes likés relus par publication. Au-delà, la liste peut être plus courte que le compteur.</summary>
+	internal const int MaxLikersPerPost = 100;
+
 	internal const int PostsShown = 6;
 
 	internal const int SollicitationsShown = 50;
@@ -641,6 +644,19 @@ internal static class ReseauxSociauxLogic
 		return FormatReactions(likes.Concat(commentaires));
 	}
 
+	/// <summary>
+	/// Une liste plus courte que le compteur de likes est incomplète : on ne la retient pas,
+	/// pour relire au passage suivant. Au-dessus du plafond, la liste tronquée est acceptée.
+	/// </summary>
+	internal static bool LikersListIsComplete(int likes, int found)
+	{
+		if (likes <= found)
+		{
+			return true;
+		}
+		return likes > MaxLikersPerPost;
+	}
+
 	/// <summary>Comptes qui ont aimé, groupés par code de publication.</summary>
 	internal static Dictionary<string, List<string>> ParseInstagramLikers(string json)
 	{
@@ -667,10 +683,10 @@ internal static class ReseauxSociauxLogic
 				{
 					compte = InstagramCompte(FirstString(user, "username", "ownerUsername"));
 				}
-				string code = FirstString(entry, "sourceShortCode", "postShortcode", "shortCode", "shortcode");
+				string code = FirstString(entry, "sourceShortCode", "source_shortcode", "postShortcode", "shortCode", "shortcode");
 				if (code.Length == 0)
 				{
-					code = InstagramShortCode(FirstString(entry, "sourcePostUrl", "postUrl", "url", "input"));
+					code = InstagramShortCode(FirstString(entry, "sourcePostUrl", "source_url", "postUrl", "url", "input", "source_input"));
 				}
 				if (compte.Length == 0)
 				{

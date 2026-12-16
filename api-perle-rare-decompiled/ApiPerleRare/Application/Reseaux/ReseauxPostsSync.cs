@@ -19,7 +19,7 @@ internal static class ReseauxPostsSync
 
 	private const string InstagramActor = "apify~instagram-post-scraper";
 
-	private const string InstagramLikersActor = "memo23~instagram-likers-scraper";
+	private const string InstagramLikersActor = "publicsignallabs~instagram-likers-scraper";
 
 	internal static async Task<string> RefreshAsync(ApplicationDbContext db, IConfiguration configuration, CancellationToken cancellationToken)
 	{
@@ -130,6 +130,7 @@ internal static class ReseauxPostsSync
 	/// <summary>
 	/// Relie les likes Instagram aux comptes, et les commentaires à leur heure de publication.
 	/// Les likes ne sont relus que si le compteur a changé ou qu'aucun compte n'est encore connu.
+	/// Une liste plus courte que le compteur est écartée : le compteur stocké ne bouge pas, le prochain passage relit.
 	/// Instagram ne donne pas l'heure du like : on retient l'heure du constat, sauf au premier passage.
 	/// </summary>
 	private static async Task ApplyInstagramConstats(ApplicationDbContext db, HttpClient http, string token, List<ReseauPost> posts, CancellationToken cancellationToken)
@@ -157,8 +158,8 @@ internal static class ReseauxPostsSync
 		{
 			string json = await Safe(RunActor(http, token, InstagramLikersActor, new
 			{
-				postUrls = urls,
-				maxLikersPerPost = 100
+				posts = urls,
+				resultsLimit = urls.Count * ReseauxSociauxLogic.MaxLikersPerPost
 			}, cancellationToken));
 			if (json != null)
 			{
@@ -184,6 +185,10 @@ internal static class ReseauxPostsSync
 			if (byCode != null && code.Length > 0 && byCode.TryGetValue(code, out List<string> found))
 			{
 				likers = found;
+			}
+			if (wanted && likers != null && !ReseauxSociauxLogic.LikersListIsComplete(post.Likes, likers.Count))
+			{
+				likers = null;
 			}
 			if (wanted && likers == null)
 			{

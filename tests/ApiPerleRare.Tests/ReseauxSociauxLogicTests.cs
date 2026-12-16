@@ -247,6 +247,17 @@ public class ReseauxSociauxLogicTests
 		Assert.Equal(new[] { "alice", "bob" }, map["AbC"]);
 		Assert.Equal(new[] { "camille" }, map["Zz"]);
 		Assert.Empty(ReseauxSociauxLogic.ParseInstagramLikers("not-json"));
+		string newest = """
+		[
+		  {"username":"celine.thieriet","source_shortcode":"DhAS29UlN4f","source_url":"https://www.instagram.com/p/DhAS29UlN4f/"},
+		  {"username":"georgeslouisduquesne","source_url":"https://www.instagram.com/p/DhAS29UlN4f/"}
+		]
+		""";
+		Dictionary<string, List<string>> full = ReseauxSociauxLogic.ParseInstagramLikers(newest);
+		Assert.Equal(new[] { "celine.thieriet", "georgeslouisduquesne" }, full["DhAS29UlN4f"]);
+		Assert.False(ReseauxSociauxLogic.LikersListIsComplete(20, 19));
+		Assert.True(ReseauxSociauxLogic.LikersListIsComplete(20, 20));
+		Assert.True(ReseauxSociauxLogic.LikersListIsComplete(150, 100));
 	}
 
 	[Fact]
