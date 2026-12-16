@@ -97,17 +97,27 @@ public class ReseauxSociauxController : ControllerBase
 			quota = cp.Quota,
 			solde = cp.Solde,
 			photo = cp.Photo,
+			instagram = ReseauxSociauxLogic.InstagramCompte(cp.Instagram),
 			jours = ReseauxSociauxLogic.JoursDe(volumes, cp.Ref)
 		}).ToList();
-		var paires = await _context.SollicitationsReseaux.AsNoTracking()
+		var paireRows = await _context.SollicitationsReseaux.AsNoTracking()
 			.Select((SollicitationsReseaux s) => new
 			{
-				postId = s.SrPostId,
-				reseau = s.SrReseau,
-				refConseiller = s.SrRefConseiller,
-				type = s.SrType
+				s.SrPostId,
+				s.SrReseau,
+				s.SrRefConseiller,
+				s.SrType,
+				s.SrDateEnvoi
 			})
 			.ToListAsync(HttpContext.RequestAborted);
+		var paires = paireRows.Select((row) => new
+		{
+			postId = row.SrPostId,
+			reseau = row.SrReseau,
+			refConseiller = row.SrRefConseiller,
+			type = row.SrType,
+			dateEnvoi = row.SrDateEnvoi.ToString("yyyy-MM-ddTHH:mm:ss")
+		}).ToList();
 		DateTime depuisFenetre = ReseauxSociauxLogic.FenetreDepuis(paris);
 		List<SollicitationsReseaux> sent = await _context.SollicitationsReseaux.AsNoTracking()
 			.Where((SollicitationsReseaux s) => s.SrDateEnvoi >= depuisFenetre)
@@ -219,18 +229,28 @@ public class ReseauxSociauxController : ControllerBase
 		var posts = rows
 			.OrderByDescending((PublicationsReseaux row) => row.PubDatePublication)
 			.Take(ReseauxSociauxLogic.PostsShown)
-			.Select((PublicationsReseaux row) => new
+			.Select((PublicationsReseaux row) =>
 			{
-				id = row.PubPostId,
-				reseau = row.PubReseau,
-				url = row.PubUrl,
-				vignette = row.PubVignette,
-				texte = row.PubTexte,
-				datePublication = row.PubDatePublication.ToString("yyyy-MM-ddTHH:mm:ss"),
-				dateLabel = ReseauxSociauxLogic.FormatParis(row.PubDatePublication),
-				likes = ReseauxEngagementStore.Of(engagement, row.PubReseau, row.PubPostId).Likes,
-				commentaires = ReseauxEngagementStore.Of(engagement, row.PubReseau, row.PubPostId).Commentaires,
-				likeurs = ReseauxSociauxLogic.SplitNames(ReseauxEngagementStore.Of(engagement, row.PubReseau, row.PubPostId).Likeurs)
+				ReseauEngagement eng = ReseauxEngagementStore.Of(engagement, row.PubReseau, row.PubPostId);
+				ReseauReactions reactions = ReseauxSociauxLogic.ReadReactions(eng.Reactions);
+				return new
+				{
+					id = row.PubPostId,
+					reseau = row.PubReseau,
+					url = row.PubUrl,
+					vignette = row.PubVignette,
+					texte = row.PubTexte,
+					datePublication = row.PubDatePublication.ToString("yyyy-MM-ddTHH:mm:ss"),
+					dateLabel = ReseauxSociauxLogic.FormatParis(row.PubDatePublication),
+					likes = eng.Likes,
+					commentaires = eng.Commentaires,
+					likeurs = ReseauxSociauxLogic.SplitNames(eng.Likeurs),
+					constats = new
+					{
+						likes = reactions.Likes.Select((ReseauConstat item) => new { compte = item.Compte, date = item.Date ?? string.Empty }),
+						commentaires = reactions.Commentaires.Select((ReseauConstat item) => new { compte = item.Compte, date = item.Date ?? string.Empty })
+					}
+				};
 			})
 			.ToList();
 		return Ok(new

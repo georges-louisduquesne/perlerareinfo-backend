@@ -19,6 +19,8 @@ internal static class ReseauxPostsSync
 
 	private const string InstagramActor = "apify~instagram-post-scraper";
 
+	private const string InstagramLikersActor = "memo23~instagram-likers-scraper";
+
 	internal static async Task<string> RefreshAsync(ApplicationDbContext db, IConfiguration configuration, CancellationToken cancellationToken)
 	{
 		string token = PersonLookupController.ReadApifyToken(configuration);
@@ -46,7 +48,7 @@ internal static class ReseauxPostsSync
 			username = new[] { "perlerareimmobilier" },
 			resultsLimit = ReseauxSociauxLogic.PostsPerNetwork,
 			skipPinnedPosts = true,
-			dataDetailLevel = "basicData"
+			dataDetailLevel = "detailedData"
 		}, cancellationToken);
 		string linkedInJson = await Safe(linkedInTask);
 		string instagramJson = await Safe(instagramTask);
@@ -107,6 +109,7 @@ internal static class ReseauxPostsSync
 		{
 			stamp.AvVersion = unix;
 		}
+		await ApplyInstagramConstats(db, http, token, posts, cancellationToken);
 		await db.SaveChangesAsync(cancellationToken);
 		await ReseauxEngagementStore.SaveAsync(db, posts, cancellationToken);
 		if (linkedInJson == null && instagramJson == null)
@@ -122,6 +125,83 @@ internal static class ReseauxPostsSync
 			return "Publications Instagram indisponibles.";
 		}
 		return string.Empty;
+	}
+
+	/// <summary>
+	/// Relie les likes Instagram aux comptes, et les commentaires à leur heure de publication.
+	/// Les likes ne sont relus que si le compteur a changé ou qu'aucun compte n'est encore connu.
+	/// Instagram ne donne pas l'heure du like : on retient l'heure du constat, sauf au premier passage.
+	/// </summary>
+	private static async Task ApplyInstagramConstats(ApplicationDbContext db, HttpClient http, string token, List<ReseauPost> posts, CancellationToken cancellationToken)
+	{
+		var instagram = posts.Where((ReseauPost post) => post != null && post.Reseau == ReseauxSociauxLogic.Instagram && !string.IsNullOrWhiteSpace(post.Id)).ToList();
+		if (instagram.Count == 0)
+		{
+			return;
+		}
+		Dictionary<string, ReseauEngagement> previous = await ReseauxEngagementStore.LoadAsync(db, cancellationToken);
+		var urls = new List<string>();
+		foreach (ReseauPost post in instagram)
+		{
+			ReseauEngagement prior = ReseauxEngagementStore.Of(previous, post.Reseau, post.Id);
+			if (prior.Likes != post.Likes || string.IsNullOrWhiteSpace(prior.Likeurs))
+			{
+				if (!string.IsNullOrWhiteSpace(post.Url))
+				{
+					urls.Add(post.Url);
+				}
+			}
+		}
+		Dictionary<string, List<string>> byCode = null;
+		if (urls.Count > 0)
+		{
+			string json = await Safe(RunActor(http, token, InstagramLikersActor, new
+			{
+				postUrls = urls,
+				maxLikersPerPost = 100
+			}, cancellationToken));
+			if (json != null)
+			{
+				byCode = ReseauxSociauxLogic.ParseInstagramLikers(json);
+				if (urls.Count == 1
+					&& byCode.TryGetValue(string.Empty, out List<string> loose))
+				{
+					string only = ReseauxSociauxLogic.InstagramShortCode(urls[0]);
+					if (only.Length > 0 && !byCode.ContainsKey(only))
+					{
+						byCode[only] = loose;
+					}
+				}
+			}
+		}
+		DateTime observed = DateTime.UtcNow;
+		foreach (ReseauPost post in instagram)
+		{
+			ReseauEngagement prior = ReseauxEngagementStore.Of(previous, post.Reseau, post.Id);
+			bool wanted = urls.Contains(post.Url);
+			IReadOnlyList<string> likers = null;
+			string code = ReseauxSociauxLogic.InstagramShortCode(post.Url);
+			if (byCode != null && code.Length > 0 && byCode.TryGetValue(code, out List<string> found))
+			{
+				likers = found;
+			}
+			if (wanted && likers == null)
+			{
+				post.Likes = prior.Likes;
+			}
+			IReadOnlyList<ReseauConstat> comments = post.CommentsKnown
+				? ReseauxSociauxLogic.ReadReactions(post.Reactions).Commentaires
+				: null;
+			post.Reactions = ReseauxSociauxLogic.MergeReactions(prior.Reactions, likers, comments, observed);
+			if (likers != null)
+			{
+				post.Likeurs = string.Join("\n", likers);
+			}
+			else if (!string.IsNullOrWhiteSpace(prior.Likeurs))
+			{
+				post.Likeurs = prior.Likeurs;
+			}
+		}
 	}
 
 	private static async Task<string> Safe(Task<string> task)

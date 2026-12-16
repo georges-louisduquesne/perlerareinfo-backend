@@ -22,6 +22,8 @@ internal sealed class ReseauxConseillerRow
 	public int Solde { get; init; }
 
 	public string Photo { get; init; }
+
+	public string Instagram { get; init; }
 }
 
 /// <summary>
@@ -58,7 +60,7 @@ WHERE TABLE_SCHEMA = DATABASE()
 		}
 		await using var command = connection.CreateCommand();
 		command.CommandText = @"
-SELECT CP_RefConseiller, CP_Prenom, CP_NomFamille, CP_TelPersonnel, CP_Quota_Reseaux, CP_Solde_Quota, CP_PhotoSignature
+SELECT CP_RefConseiller, CP_Prenom, CP_NomFamille, CP_TelPersonnel, CP_Quota_Reseaux, CP_Solde_Quota, CP_PhotoSignature, CP_Instagram
 FROM conseillers_personnels
 WHERE " + ReseauxSociauxLogic.ConseillerActifPredicate + @"
 ORDER BY CP_Solde_Quota DESC, CP_Prenom, CP_NomFamille";
@@ -73,7 +75,8 @@ ORDER BY CP_Solde_Quota DESC, CP_Prenom, CP_NomFamille";
 				Tel = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
 				Quota = reader.IsDBNull(4) ? 0 : Convert.ToInt32(reader.GetValue(4)),
 				Solde = reader.IsDBNull(5) ? 0 : Convert.ToInt32(reader.GetValue(5)),
-				Photo = reader.IsDBNull(6) ? string.Empty : Convert.ToString(reader.GetValue(6)) ?? string.Empty
+				Photo = reader.IsDBNull(6) ? string.Empty : Convert.ToString(reader.GetValue(6)) ?? string.Empty,
+				Instagram = reader.IsDBNull(7) ? string.Empty : reader.GetString(7)
 			});
 		}
 		return rows;

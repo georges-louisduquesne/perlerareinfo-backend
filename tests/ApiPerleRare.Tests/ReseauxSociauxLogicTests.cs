@@ -181,6 +181,75 @@ public class ReseauxSociauxLogicTests
 	}
 
 	[Fact]
+	public void Instagram_compte_is_the_handle_not_a_post()
+	{
+		Assert.Equal("arianeangeloglou", ReseauxSociauxLogic.InstagramCompte("https://www.instagram.com/arianeangeloglou/"));
+		Assert.Equal("cath.heuze", ReseauxSociauxLogic.InstagramCompte("https://www.instagram.com/cath.heuze"));
+		Assert.Equal("l_oeil_du_chasseur", ReseauxSociauxLogic.InstagramCompte("https://www.instagram.com/l_oeil_du_chasseur?dmpr=abc"));
+		Assert.Equal("benepeynet", ReseauxSociauxLogic.InstagramCompte("@BenePeynet"));
+		Assert.Equal(string.Empty, ReseauxSociauxLogic.InstagramCompte("https://www.instagram.com/p/DhAS29UlN4f/"));
+		Assert.Equal(string.Empty, ReseauxSociauxLogic.InstagramCompte(null));
+		Assert.Equal("AbC", ReseauxSociauxLogic.InstagramShortCode("https://www.instagram.com/p/AbC/"));
+	}
+
+	[Fact]
+	public void Instagram_comment_keeps_the_author_and_the_paris_time()
+	{
+		string instagram = """
+		[
+		  {"id":"1","url":"https://www.instagram.com/p/AbC/","timestamp":"2026-12-16T09:35:51.000Z","likesCount":2,"commentsCount":1,
+		   "latestComments":[{"ownerUsername":"BenePeynet","timestamp":"2026-12-16T10:50:00.000Z","text":"Bravo"}]}
+		]
+		""";
+		ReseauPost post = ReseauxSociauxLogic.ParseInstagram(instagram)[0];
+		Assert.True(post.CommentsKnown);
+		ReseauConstat comment = Assert.Single(ReseauxSociauxLogic.ReadReactions(post.Reactions).Commentaires);
+		Assert.Equal("benepeynet", comment.Compte);
+		Assert.Equal("2026-12-16T11:50:00", comment.Date);
+	}
+
+	[Fact]
+	public void Like_sightings_timestamp_only_the_accounts_seen_after_the_first_pass()
+	{
+		string first = ReseauxSociauxLogic.MergeReactions(
+			string.Empty,
+			new[] { "Alice", "bob" },
+			null,
+			new DateTime(2026, 12, 16, 10, 0, 0, DateTimeKind.Utc));
+		ReseauReactions baseline = ReseauxSociauxLogic.ReadReactions(first);
+		Assert.Equal(new[] { "alice", "bob" }, baseline.Likes.Select((ReseauConstat row) => row.Compte).ToArray());
+		Assert.All(baseline.Likes, (ReseauConstat row) => Assert.Equal(string.Empty, row.Date));
+		string second = ReseauxSociauxLogic.MergeReactions(
+			first,
+			new[] { "alice", "Camille" },
+			new[] { new ReseauConstat { Type = ReseauxSociauxLogic.Commentaire, Compte = "alice", Date = "2026-12-16T11:50:00" } },
+			new DateTime(2026, 12, 16, 12, 30, 0, DateTimeKind.Utc));
+		ReseauReactions next = ReseauxSociauxLogic.ReadReactions(second);
+		Assert.Equal(string.Empty, next.Likes.Single((ReseauConstat row) => row.Compte == "alice").Date);
+		Assert.Equal("2026-12-16T13:30:00", next.Likes.Single((ReseauConstat row) => row.Compte == "camille").Date);
+		Assert.DoesNotContain(next.Likes, (ReseauConstat row) => row.Compte == "bob");
+		Assert.Equal("2026-12-16T11:50:00", Assert.Single(next.Commentaires).Date);
+		string kept = ReseauxSociauxLogic.MergeReactions(second, null, null, new DateTime(2026, 12, 16, 15, 0, 0, DateTimeKind.Utc));
+		Assert.Equal(second, kept);
+	}
+
+	[Fact]
+	public void Instagram_likers_are_grouped_by_shortcode()
+	{
+		string json = """
+		[
+		  {"username":"Alice","sourceShortCode":"AbC"},
+		  {"username":"bob","postUrl":"https://www.instagram.com/p/AbC/"},
+		  {"username":"camille","sourceShortCode":"Zz"}
+		]
+		""";
+		Dictionary<string, List<string>> map = ReseauxSociauxLogic.ParseInstagramLikers(json);
+		Assert.Equal(new[] { "alice", "bob" }, map["AbC"]);
+		Assert.Equal(new[] { "camille" }, map["Zz"]);
+		Assert.Empty(ReseauxSociauxLogic.ParseInstagramLikers("not-json"));
+	}
+
+	[Fact]
 	public void Quota_reset_stays_on_unless_explicitly_off()
 	{
 		Assert.True(ReseauxQuotaReset.Enabled(null));

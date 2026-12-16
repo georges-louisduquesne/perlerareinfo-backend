@@ -27,11 +27,33 @@ internal sealed class ReseauPost
 
 	public string Texte { get; init; }
 
-	public int Likes { get; init; }
+	public int Likes { get; set; }
 
 	public int Commentaires { get; init; }
 
-	public string Likeurs { get; init; }
+	public string Likeurs { get; set; }
+
+	/// <summary>Lignes like/commentaire : compte Instagram et heure de Paris, éventuellement vide.</summary>
+	public string Reactions { get; set; }
+
+	/// <summary>Le scrape a fourni la liste des commentaires (même vide).</summary>
+	public bool CommentsKnown { get; set; }
+}
+
+internal sealed class ReseauConstat
+{
+	public string Type { get; init; }
+
+	public string Compte { get; init; }
+
+	public string Date { get; init; }
+}
+
+internal sealed class ReseauReactions
+{
+	public IReadOnlyList<ReseauConstat> Likes { get; init; } = Array.Empty<ReseauConstat>();
+
+	public IReadOnlyList<ReseauConstat> Commentaires { get; init; } = Array.Empty<ReseauConstat>();
 }
 
 internal sealed class ReseauSollicitationPick
@@ -300,6 +322,11 @@ internal static class ReseauxSociauxLogic
 		return parisLocal.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
 	}
 
+	private static string FormatIsoParis(DateTime parisLocal)
+	{
+		return parisLocal.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+	}
+
 	internal static bool SyncIsStale(int storedUnix, int nowUnix)
 	{
 		if (storedUnix <= 0 || nowUnix <= 0)
@@ -436,9 +463,240 @@ internal static class ReseauxSociauxLogic
 			Likes = ReadEngagement(item, true),
 			Commentaires = ReadEngagement(item, false),
 			Likeurs = ReadLikeurs(item),
+			Reactions = FormatReactions(ReadInstagramComments(item, ReadEngagement(item, false), out bool commentsKnown)),
+			CommentsKnown = commentsKnown,
 		};
 	}
 
+	/// <summary>
+	/// Compte Instagram (minuscules) depuis une URL, un @ ou un identifiant.
+	/// Un lien de publication (/p/, /reel/) n'est pas un compte.
+	/// </summary>
+	internal static string InstagramCompte(string raw)
+	{
+		string value = (raw ?? string.Empty).Trim();
+		if (value.Length == 0)
+		{
+			return string.Empty;
+		}
+		if (value.StartsWith("@", StringComparison.Ordinal))
+		{
+			value = value.Substring(1).Trim();
+		}
+		if (value.Contains("instagram.com", StringComparison.OrdinalIgnoreCase)
+			|| value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+			|| value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+		{
+			string absolute = value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+				? value
+				: "https://" + value;
+			if (!Uri.TryCreate(absolute, UriKind.Absolute, out Uri uri))
+			{
+				return string.Empty;
+			}
+			string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+			if (segments.Length == 0 || InstagramReserved.Contains(segments[0]))
+			{
+				return string.Empty;
+			}
+			value = segments[0];
+		}
+		value = value.Trim().Trim('/').ToLowerInvariant();
+		if (value.Length == 0 || value.Length > 30)
+		{
+			return string.Empty;
+		}
+		foreach (char c in value)
+		{
+			bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_';
+			if (!ok)
+			{
+				return string.Empty;
+			}
+		}
+		return value;
+	}
+
+	/// <summary>Code /p/CODE/ ou /reel/CODE/, sensible à la casse, tel qu'Instagram le publie.</summary>
+	internal static string InstagramShortCode(string url)
+	{
+		if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri uri))
+		{
+			return string.Empty;
+		}
+		string[] parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+		for (int i = 0; i < parts.Length - 1; i++)
+		{
+			if (parts[i] == "p" || parts[i] == "reel" || parts[i] == "reels" || parts[i] == "tv")
+			{
+				return parts[i + 1];
+			}
+		}
+		return string.Empty;
+	}
+
+	internal static ReseauReactions ReadReactions(string raw)
+	{
+		var likes = new List<ReseauConstat>();
+		var comments = new List<ReseauConstat>();
+		if (string.IsNullOrWhiteSpace(raw))
+		{
+			return new ReseauReactions { Likes = likes, Commentaires = comments };
+		}
+		foreach (string line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+		{
+			string[] fields = line.Split('\t');
+			if (fields.Length < 2)
+			{
+				continue;
+			}
+			string type = fields[0].Trim();
+			string compte = InstagramCompte(fields[1]);
+			if (compte.Length == 0 || (type != Like && type != Commentaire))
+			{
+				continue;
+			}
+			string date = fields.Length >= 3 ? fields[2].Trim() : string.Empty;
+			var row = new ReseauConstat { Type = type, Compte = compte, Date = date };
+			if (type == Like)
+			{
+				likes.Add(row);
+			}
+			else
+			{
+				comments.Add(row);
+			}
+		}
+		return new ReseauReactions { Likes = likes, Commentaires = comments };
+	}
+
+	/// <summary>
+	/// Recompose les constats. likers ou comments null : on conserve la liste précédente.
+	/// Un like dont l'heure est vide a été vu au premier passage : on n'invente pas son délai.
+	/// Un like apparu ensuite reçoit l'heure de ce constat. Les commentaires gardent l'heure publiée.
+	/// </summary>
+	internal static string MergeReactions(
+		string previous,
+		IReadOnlyList<string> likers,
+		IReadOnlyList<ReseauConstat> comments,
+		DateTime observedUtc)
+	{
+		ReseauReactions prior = ReadReactions(previous);
+		var likes = new List<ReseauConstat>();
+		if (likers == null)
+		{
+			likes.AddRange(prior.Likes);
+		}
+		else
+		{
+			var known = new Dictionary<string, string>(StringComparer.Ordinal);
+			foreach (ReseauConstat row in prior.Likes)
+			{
+				if (!known.ContainsKey(row.Compte))
+				{
+					known[row.Compte] = row.Date ?? string.Empty;
+				}
+			}
+			bool baseline = prior.Likes.Count == 0;
+			string observed = baseline ? string.Empty : FormatIsoParis(ToParisUnspecified(observedUtc, ParisTimeZone()));
+			var seen = new HashSet<string>(StringComparer.Ordinal);
+			foreach (string raw in likers)
+			{
+				string compte = InstagramCompte(raw);
+				if (compte.Length == 0 || !seen.Add(compte))
+				{
+					continue;
+				}
+				string date = known.TryGetValue(compte, out string stored) ? stored : observed;
+				likes.Add(new ReseauConstat { Type = Like, Compte = compte, Date = date ?? string.Empty });
+			}
+		}
+		var commentaires = new List<ReseauConstat>();
+		if (comments == null)
+		{
+			commentaires.AddRange(prior.Commentaires);
+		}
+		else
+		{
+			var earliest = new Dictionary<string, string>(StringComparer.Ordinal);
+			foreach (ReseauConstat row in comments)
+			{
+				string compte = InstagramCompte(row?.Compte);
+				if (compte.Length == 0)
+				{
+					continue;
+				}
+				string date = row.Date ?? string.Empty;
+				if (!earliest.TryGetValue(compte, out string stored) || PreferEarlier(date, stored))
+				{
+					earliest[compte] = date;
+				}
+			}
+			foreach (KeyValuePair<string, string> pair in earliest.OrderBy((KeyValuePair<string, string> pair) => pair.Key, StringComparer.Ordinal))
+			{
+				commentaires.Add(new ReseauConstat { Type = Commentaire, Compte = pair.Key, Date = pair.Value });
+			}
+		}
+		likes.Sort((ReseauConstat a, ReseauConstat b) => string.Compare(a.Compte, b.Compte, StringComparison.Ordinal));
+		return FormatReactions(likes.Concat(commentaires));
+	}
+
+	/// <summary>Comptes qui ont aimé, groupés par code de publication.</summary>
+	internal static Dictionary<string, List<string>> ParseInstagramLikers(string json)
+	{
+		var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+		if (string.IsNullOrWhiteSpace(json))
+		{
+			return map;
+		}
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(json);
+			if (doc.RootElement.ValueKind != JsonValueKind.Array)
+			{
+				return map;
+			}
+			foreach (JsonElement entry in doc.RootElement.EnumerateArray())
+			{
+				if (entry.ValueKind != JsonValueKind.Object)
+				{
+					continue;
+				}
+				string compte = InstagramCompte(FirstString(entry, "username", "ownerUsername", "userName"));
+				if (compte.Length == 0 && entry.TryGetProperty("user", out JsonElement user))
+				{
+					compte = InstagramCompte(FirstString(user, "username", "ownerUsername"));
+				}
+				string code = FirstString(entry, "sourceShortCode", "postShortcode", "shortCode", "shortcode");
+				if (code.Length == 0)
+				{
+					code = InstagramShortCode(FirstString(entry, "sourcePostUrl", "postUrl", "url", "input"));
+				}
+				if (compte.Length == 0)
+				{
+					continue;
+				}
+				if (code.Length == 0)
+				{
+					code = string.Empty;
+				}
+				if (!map.TryGetValue(code, out List<string> names))
+				{
+					names = new List<string>();
+					map[code] = names;
+				}
+				if (!names.Contains(compte))
+				{
+					names.Add(compte);
+				}
+			}
+		}
+		catch (JsonException)
+		{
+			return new Dictionary<string, List<string>>(StringComparer.Ordinal);
+		}
+		return map;
+	}
 
 	internal static string[] SplitNames(string raw)
 	{
@@ -668,6 +926,145 @@ internal static class ReseauxSociauxLogic
 			return string.Empty;
 		}
 		return value.GetString() ?? string.Empty;
+	}
+
+	private static readonly HashSet<string> InstagramReserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		"p", "reel", "reels", "stories", "explore", "accounts", "about", "legal", "directory", "tv", "share", "direct"
+	};
+
+	private static bool PreferEarlier(string candidate, string stored)
+	{
+		if (string.IsNullOrEmpty(candidate))
+		{
+			return false;
+		}
+		if (string.IsNullOrEmpty(stored))
+		{
+			return true;
+		}
+		return string.Compare(candidate, stored, StringComparison.Ordinal) < 0;
+	}
+
+	private static string FormatReactions(IEnumerable<ReseauConstat> rows)
+	{
+		var lines = new List<string>();
+		foreach (ReseauConstat row in rows ?? Array.Empty<ReseauConstat>())
+		{
+			if (row == null)
+			{
+				continue;
+			}
+			string compte = InstagramCompte(row.Compte);
+			if (compte.Length == 0 || (row.Type != Like && row.Type != Commentaire))
+			{
+				continue;
+			}
+			string date = row.Date ?? string.Empty;
+			lines.Add(row.Type + "\t" + compte + "\t" + date);
+		}
+		string joined = string.Join("\n", lines);
+		return joined.Length <= 20000 ? joined : joined.Substring(0, 20000);
+	}
+
+	private static List<ReseauConstat> ReadInstagramComments(JsonElement item, int commentsCount, out bool known)
+	{
+		var rows = new List<ReseauConstat>();
+		if (commentsCount == 0)
+		{
+			known = true;
+			return rows;
+		}
+		if (!TryGetCommentArray(item, out JsonElement list))
+		{
+			known = false;
+			return rows;
+		}
+		known = true;
+		var earliest = new Dictionary<string, string>(StringComparer.Ordinal);
+		foreach (JsonElement entry in list.EnumerateArray())
+		{
+			string compte = InstagramCompte(CommentAuthor(entry));
+			if (compte.Length == 0)
+			{
+				continue;
+			}
+			string date = string.Empty;
+			if (TryReadIso(ReadString(entry, "timestamp"), out DateTime utc))
+			{
+				date = FormatIsoParis(ToParisUnspecified(utc, ParisTimeZone()));
+			}
+			if (!earliest.TryGetValue(compte, out string stored) || PreferEarlier(date, stored))
+			{
+				earliest[compte] = date;
+			}
+		}
+		foreach (KeyValuePair<string, string> pair in earliest)
+		{
+			rows.Add(new ReseauConstat { Type = Commentaire, Compte = pair.Key, Date = pair.Value });
+		}
+		return rows;
+	}
+
+	private static bool TryGetCommentArray(JsonElement item, out JsonElement list)
+	{
+		list = default;
+		if (item.ValueKind != JsonValueKind.Object)
+		{
+			return false;
+		}
+		if (item.TryGetProperty("latestComments", out list) && list.ValueKind == JsonValueKind.Array)
+		{
+			return true;
+		}
+		if (item.TryGetProperty("comments", out list) && list.ValueKind == JsonValueKind.Array)
+		{
+			foreach (JsonElement entry in list.EnumerateArray())
+			{
+				return entry.ValueKind == JsonValueKind.Object;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	private static string CommentAuthor(JsonElement entry)
+	{
+		if (entry.ValueKind != JsonValueKind.Object)
+		{
+			return string.Empty;
+		}
+		string direct = FirstString(entry, "ownerUsername", "username", "userUsername");
+		if (direct.Length > 0)
+		{
+			return direct;
+		}
+		if (entry.TryGetProperty("owner", out JsonElement owner))
+		{
+			return CommentAuthor(owner);
+		}
+		if (entry.TryGetProperty("user", out JsonElement user))
+		{
+			return CommentAuthor(user);
+		}
+		return string.Empty;
+	}
+
+	private static string FirstString(JsonElement item, params string[] names)
+	{
+		if (item.ValueKind != JsonValueKind.Object)
+		{
+			return string.Empty;
+		}
+		foreach (string name in names)
+		{
+			string value = ReadString(item, name);
+			if (!string.IsNullOrWhiteSpace(value))
+			{
+				return value.Trim();
+			}
+		}
+		return string.Empty;
 	}
 
 	private static string TrimTexte(string value)
