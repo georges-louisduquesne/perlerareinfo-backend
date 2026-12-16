@@ -63,39 +63,62 @@ public sealed class ListEvenementsExUseCase : IListEvenementsExUseCase
 	public async Task<List<EvenementsEx>> Execute(EntityQuery query, string option, string userLogin, bool applyNegociateurFilter, CancellationToken cancellationToken = default)
 	{
 		query ??= new EntityQuery();
-		IQueryable<EvenementsEx> evenements = _context.Evenements.AsNoTracking().Select(EvenementsListShape.Project).AsNoTracking();
-		evenements = await ApplyDefaultFilter(evenements, option, userLogin, applyNegociateurFilter);
+		// Le filtre de périmètre doit précéder la projection : sur EvenementsEx,
+		// ERefContactNavigation n'est plus traduisible et GET Evenements/{id} lève 500
+		// pour un conseiller (le popin reste ouvert). Un admin ne passe pas par ce filtre.
+		IQueryable<Evenements> source = _context.Evenements.AsNoTracking();
+		source = await ApplyProspectOption(source, option);
+		IQueryable<EvenementsEx> evenements = ProjectForCaller(source, userLogin, applyNegociateurFilter);
 		evenements = EFHelper<EvenementsEx>.Apply(evenements, query.Where, query.OrderBy, query.Take, query.Skip, query.Select);
 		return await evenements.ToListAsync(cancellationToken);
 	}
 
-	private async Task<IQueryable<T>> ApplyDefaultFilter<T>(IQueryable<T> query, string option, string userLogin, bool applyNegociateurFilter) where T : Evenements
+	/// <summary>
+	/// Filtre apporteur / négociateur / conseiller, puis projection liste.
+	/// L'ordre est obligatoire : le filtre après <see cref="EvenementsListShape.Project"/> ne se traduit pas.
+	/// </summary>
+	internal static IQueryable<EvenementsEx> ProjectForCaller(
+		IQueryable<Evenements> source,
+		string userLogin,
+		bool applyNegociateurFilter)
 	{
-		if (applyNegociateurFilter)
+		return ApplyRoleFilter(source, userLogin, applyNegociateurFilter)
+			.Select(EvenementsListShape.Project);
+	}
+
+	internal static IQueryable<Evenements> ApplyRoleFilter(
+		IQueryable<Evenements> query,
+		string userLogin,
+		bool applyNegociateurFilter)
+	{
+		if (!applyNegociateurFilter)
 		{
-			if (string.IsNullOrEmpty(userLogin))
-			{
-				query = query.Where((T e) => false);
-			}
-			else
-			{
-				query = query.Where((T e) => e.ERefContact == null || e.ERefContact == 0u
-					|| e.ERefContactNavigation.CApporteur == userLogin
-					|| e.ERefContactNavigation.C2emeApporteur == userLogin
-					|| e.ERefContactNavigation.CNegociateur == userLogin
-					|| e.ERefContactNavigation.C2emeNegociateur == userLogin
-					|| e.ERefContactNavigation.CNomFamilleConseiller == userLogin
-					|| e.ERefContactNavigation.C2emeConseiller == userLogin);
-			}
+			return query;
 		}
-		if (option == "prospects")
+		if (string.IsNullOrEmpty(userLogin))
 		{
-			query = query.Where((T e) => e.ERefContactNavigation.CStatut == "PROSPECT ACTIF" || e.ERefContactNavigation.CStatut == "PROSPECT MORT");
-			string[] prospectionTypes = await EventTypeCache.GetProspectionTypes(_cache, _context);
-			if (prospectionTypes.Length != 0)
-			{
-				query = query.Where((T e) => prospectionTypes.Contains(e.ETypeEvenement));
-			}
+			return query.Where((Evenements e) => false);
+		}
+		return query.Where((Evenements e) => e.ERefContact == null || e.ERefContact == 0u
+			|| e.ERefContactNavigation.CApporteur == userLogin
+			|| e.ERefContactNavigation.C2emeApporteur == userLogin
+			|| e.ERefContactNavigation.CNegociateur == userLogin
+			|| e.ERefContactNavigation.C2emeNegociateur == userLogin
+			|| e.ERefContactNavigation.CNomFamilleConseiller == userLogin
+			|| e.ERefContactNavigation.C2emeConseiller == userLogin);
+	}
+
+	private async Task<IQueryable<Evenements>> ApplyProspectOption(IQueryable<Evenements> query, string option)
+	{
+		if (option != "prospects")
+		{
+			return query;
+		}
+		query = query.Where((Evenements e) => e.ERefContactNavigation.CStatut == "PROSPECT ACTIF" || e.ERefContactNavigation.CStatut == "PROSPECT MORT");
+		string[] prospectionTypes = await EventTypeCache.GetProspectionTypes(_cache, _context);
+		if (prospectionTypes.Length != 0)
+		{
+			query = query.Where((Evenements e) => prospectionTypes.Contains(e.ETypeEvenement));
 		}
 		return query;
 	}
