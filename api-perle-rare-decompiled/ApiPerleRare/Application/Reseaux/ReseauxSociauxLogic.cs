@@ -33,11 +33,17 @@ internal sealed class ReseauPost
 
 	public string Likeurs { get; set; }
 
-	/// <summary>Lignes like/commentaire : compte Instagram et heure de Paris, éventuellement vide.</summary>
+	/// <summary>Lignes like/commentaire : compte et heure de Paris, éventuellement vide.</summary>
 	public string Reactions { get; set; }
 
 	/// <summary>Le scrape a fourni la liste des commentaires (même vide).</summary>
 	public bool CommentsKnown { get; set; }
+
+	/// <summary>Le scrape a fourni les personnes qui ont réagi, même si la liste est vide.</summary>
+	public bool LikersKnown { get; set; }
+
+	/// <summary>Identifiants de profil vus sur les likes de ce passage.</summary>
+	public List<string> LikerAccounts { get; set; }
 }
 
 internal sealed class ReseauConstat
@@ -371,7 +377,95 @@ internal static class ReseauxSociauxLogic
 
 	internal static IReadOnlyList<ReseauPost> ParseLinkedIn(string json)
 	{
-		return ParseArray(json, LinkedIn, ReadLinkedIn);
+		if (string.IsNullOrWhiteSpace(json))
+		{
+			return Array.Empty<ReseauPost>();
+		}
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(json);
+			if (doc.RootElement.ValueKind != JsonValueKind.Array)
+			{
+				return Array.Empty<ReseauPost>();
+			}
+			var posts = new List<ReseauPost>();
+			var slugs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+			var names = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+			var comments = new Dictionary<string, List<ReseauConstat>>(StringComparer.Ordinal);
+			var knownLikers = new HashSet<string>(StringComparer.Ordinal);
+			foreach (JsonElement item in doc.RootElement.EnumerateArray())
+			{
+				if (item.ValueKind != JsonValueKind.Object)
+				{
+					continue;
+				}
+				string type = ReadString(item, "type");
+				if (type == "reaction")
+				{
+					AddLinkedInPerson(item, slugs, names);
+					continue;
+				}
+				if (type == "comment")
+				{
+					AddLinkedInComment(item, comments);
+					continue;
+				}
+				ReseauPost post = ReadLinkedIn(item, LinkedIn);
+				if (post == null)
+				{
+					continue;
+				}
+				posts.Add(post);
+				if (item.TryGetProperty("reactionIds", out JsonElement ids) && ids.ValueKind == JsonValueKind.Array)
+				{
+					knownLikers.Add(post.Id);
+				}
+				if (item.TryGetProperty("comments", out JsonElement list) && list.ValueKind == JsonValueKind.Array)
+				{
+					post.CommentsKnown = true;
+					foreach (JsonElement entry in list.EnumerateArray())
+					{
+						ReseauConstat row = ReadLinkedInComment(entry);
+						if (row != null)
+						{
+							AddComment(comments, post.Id, row);
+						}
+					}
+				}
+			}
+			foreach (ReseauPost post in posts)
+			{
+				if (slugs.TryGetValue(post.Id, out List<string> found) || knownLikers.Contains(post.Id))
+				{
+					post.LikersKnown = true;
+					post.LikerAccounts = found ?? new List<string>();
+				}
+				if (names.TryGetValue(post.Id, out List<string> people))
+				{
+					var seen = new HashSet<string>(SplitNames(post.Likeurs), StringComparer.Ordinal);
+					var joined = new List<string>(SplitNames(post.Likeurs));
+					foreach (string person in people)
+					{
+						if (seen.Add(person))
+						{
+							joined.Add(person);
+						}
+					}
+					string likeurs = string.Join("\n", joined);
+					post.Likeurs = likeurs.Length <= 2000 ? likeurs : likeurs.Substring(0, 2000);
+				}
+				if (comments.TryGetValue(post.Id, out List<ReseauConstat> rows))
+				{
+					post.CommentsKnown = true;
+					post.Reactions = FormatReactions(rows);
+				}
+			}
+			return posts;
+		}
+		catch (JsonException)
+		{
+			return Array.Empty<ReseauPost>();
+		}
 	}
 
 	internal static IReadOnlyList<ReseauPost> ParseInstagram(string json)
@@ -407,6 +501,124 @@ internal static class ReseauxSociauxLogic
 		{
 			return Array.Empty<ReseauPost>();
 		}
+	}
+
+	private static void AddLinkedInPerson(JsonElement item, Dictionary<string, List<string>> slugs, Dictionary<string, List<string>> names)
+	{
+		string postId = ReadString(item, "postId").Trim();
+		if (postId.Length == 0)
+		{
+			return;
+		}
+		string slug = LinkedInActorCompte(item);
+		if (slug.Length > 0)
+		{
+			AddUnique(slugs, postId, slug);
+		}
+		string name = LinkedInActorName(item);
+		if (name.Length > 0)
+		{
+			AddUnique(names, postId, name);
+		}
+	}
+
+	private static void AddLinkedInComment(JsonElement item, Dictionary<string, List<ReseauConstat>> comments)
+	{
+		string postId = ReadString(item, "postId").Trim();
+		ReseauConstat row = ReadLinkedInComment(item);
+		if (postId.Length == 0 || row == null)
+		{
+			return;
+		}
+		AddComment(comments, postId, row);
+	}
+
+	private static ReseauConstat ReadLinkedInComment(JsonElement item)
+	{
+		string slug = LinkedInActorCompte(item);
+		if (slug.Length == 0)
+		{
+			return null;
+		}
+		return new ReseauConstat { Type = Commentaire, Compte = slug, Date = LinkedInCommentDate(item) };
+	}
+
+	private static void AddComment(Dictionary<string, List<ReseauConstat>> comments, string postId, ReseauConstat row)
+	{
+		if (!comments.TryGetValue(postId, out List<ReseauConstat> rows))
+		{
+			rows = new List<ReseauConstat>();
+			comments[postId] = rows;
+		}
+		if (rows.Exists((ReseauConstat existing) => existing.Compte == row.Compte && existing.Date == row.Date))
+		{
+			return;
+		}
+		rows.Add(row);
+	}
+
+	private static void AddUnique(Dictionary<string, List<string>> map, string postId, string value)
+	{
+		if (!map.TryGetValue(postId, out List<string> rows))
+		{
+			rows = new List<string>();
+			map[postId] = rows;
+		}
+		if (!rows.Contains(value))
+		{
+			rows.Add(value);
+		}
+	}
+
+	private static string LinkedInActorCompte(JsonElement item)
+	{
+		foreach (string key in new[] { "actor", "author", "commenter", "profile" })
+		{
+			if (!item.TryGetProperty(key, out JsonElement person) || person.ValueKind != JsonValueKind.Object)
+			{
+				continue;
+			}
+			string url = LinkedInCompte(FirstString(person, "linkedinUrl", "url", "profileUrl"));
+			if (url.Length > 0)
+			{
+				return url;
+			}
+			string slug = LinkedInCompte(FirstString(person, "publicIdentifier", "publicId"));
+			if (slug.Length > 0)
+			{
+				return slug;
+			}
+		}
+		return LinkedInCompte(FirstString(item, "linkedinUrl", "publicIdentifier"));
+	}
+
+	private static string LinkedInActorName(JsonElement item)
+	{
+		if (item.TryGetProperty("actor", out JsonElement actor))
+		{
+			string name = FirstString(actor, "name", "fullName");
+			if (name.Length > 0)
+			{
+				return name;
+			}
+		}
+		return FirstString(item, "name", "fullName");
+	}
+
+	private static string LinkedInCommentDate(JsonElement item)
+	{
+		foreach (string key in new[] { "createdAt", "commentedAt", "timestamp" })
+		{
+			if (TryReadIso(ReadString(item, key), out DateTime utc))
+			{
+				return FormatIsoParis(ToParisUnspecified(utc, ParisTimeZone()));
+			}
+		}
+		if (TryReadDate(item, "postedAt", "date", out DateTime posted))
+		{
+			return FormatIsoParis(ToParisUnspecified(posted, ParisTimeZone()));
+		}
+		return string.Empty;
 	}
 
 	private static ReseauPost ReadLinkedIn(JsonElement item, string reseau)
@@ -520,6 +732,89 @@ internal static class ReseauxSociauxLogic
 		return value;
 	}
 
+	/// <summary>
+	/// Identifiant public LinkedIn, en minuscules. Une URL /in/slug, ou un slug déjà normalisé.
+	/// Un nom affiché, une page entreprise ou un lien d'autre site n'est pas un compte.
+	/// </summary>
+	internal static string LinkedInCompte(string raw)
+	{
+		string value = (raw ?? string.Empty).Trim();
+		if (value.Length == 0)
+		{
+			return string.Empty;
+		}
+		bool linkedinHost = value.Contains("linkedin.", StringComparison.OrdinalIgnoreCase)
+			|| value.StartsWith("linkedin.com", StringComparison.OrdinalIgnoreCase);
+		bool http = value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+			|| value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+		if (linkedinHost || http)
+		{
+			if (!linkedinHost)
+			{
+				return string.Empty;
+			}
+			string absolute = http ? value : "https://" + value;
+			if (!Uri.TryCreate(absolute, UriKind.Absolute, out Uri uri) || !uri.Host.Contains("linkedin.", StringComparison.OrdinalIgnoreCase))
+			{
+				return string.Empty;
+			}
+			string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+			for (int i = 0; i < segments.Length - 1; i++)
+			{
+				if (string.Equals(segments[i], "in", StringComparison.OrdinalIgnoreCase))
+				{
+					return LinkedInSlug(Uri.UnescapeDataString(segments[i + 1]), true);
+				}
+			}
+			return string.Empty;
+		}
+		return LinkedInSlug(value, false);
+	}
+
+	/// <summary>Compte Instagram ou slug LinkedIn, tel qu'il est stocké dans les constats.</summary>
+	internal static string CompteCle(string raw)
+	{
+		string linkedin = LinkedInCompte(raw);
+		if (linkedin.Length > 0)
+		{
+			return linkedin;
+		}
+		return InstagramCompte(raw);
+	}
+
+	private static string LinkedInSlug(string raw, bool forceLower)
+	{
+		string value = (raw ?? string.Empty).Trim().Trim('/');
+		if (!forceLower && !string.Equals(value, value.ToLowerInvariant(), StringComparison.Ordinal))
+		{
+			return string.Empty;
+		}
+		if (forceLower)
+		{
+			value = value.ToLowerInvariant();
+		}
+		if (value.Length == 0 || value.Length > 100)
+		{
+			return string.Empty;
+		}
+		for (int i = 0; i < value.Length; i++)
+		{
+			char c = value[i];
+			bool digit = c >= '0' && c <= '9';
+			bool letter = c >= 'a' && c <= 'z';
+			bool hyphen = c == '-';
+			if (!digit && !letter && !hyphen)
+			{
+				return string.Empty;
+			}
+			if (hyphen && (i == 0 || i == value.Length - 1 || value[i - 1] == '-'))
+			{
+				return string.Empty;
+			}
+		}
+		return value;
+	}
+
 	/// <summary>Code /p/CODE/ ou /reel/CODE/, sensible à la casse, tel qu'Instagram le publie.</summary>
 	internal static string InstagramShortCode(string url)
 	{
@@ -554,7 +849,7 @@ internal static class ReseauxSociauxLogic
 				continue;
 			}
 			string type = fields[0].Trim();
-			string compte = InstagramCompte(fields[1]);
+			string compte = CompteCle(fields[1]);
 			if (compte.Length == 0 || (type != Like && type != Commentaire))
 			{
 				continue;
@@ -605,7 +900,7 @@ internal static class ReseauxSociauxLogic
 			var seen = new HashSet<string>(StringComparer.Ordinal);
 			foreach (string raw in likers)
 			{
-				string compte = InstagramCompte(raw);
+				string compte = CompteCle(raw);
 				if (compte.Length == 0 || !seen.Add(compte))
 				{
 					continue;
@@ -624,7 +919,7 @@ internal static class ReseauxSociauxLogic
 			var earliest = new Dictionary<string, string>(StringComparer.Ordinal);
 			foreach (ReseauConstat row in comments)
 			{
-				string compte = InstagramCompte(row?.Compte);
+				string compte = CompteCle(row?.Compte);
 				if (compte.Length == 0)
 				{
 					continue;
@@ -971,7 +1266,7 @@ internal static class ReseauxSociauxLogic
 			{
 				continue;
 			}
-			string compte = InstagramCompte(row.Compte);
+			string compte = CompteCle(row.Compte);
 			if (compte.Length == 0 || (row.Type != Like && row.Type != Commentaire))
 			{
 				continue;

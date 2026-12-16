@@ -30,7 +30,7 @@ internal static class ReseauxPostsSync
 		}
 		using var http = new HttpClient
 		{
-			Timeout = TimeSpan.FromSeconds(55)
+			Timeout = TimeSpan.FromSeconds(120)
 		};
 		Task<string> linkedInTask = RunActor(http, token, LinkedInActor, new
 		{
@@ -39,17 +39,19 @@ internal static class ReseauxPostsSync
 			postedLimit = "any",
 			includeQuotePosts = false,
 			includeReposts = false,
-			scrapeReactions = false,
-			scrapeComments = false,
+			scrapeReactions = true,
+			maxReactions = ReseauxSociauxLogic.MaxLikersPerPost,
+			scrapeComments = true,
+			maxComments = ReseauxSociauxLogic.MaxLikersPerPost,
 			contextCountry = "FR"
-		}, cancellationToken);
+		}, 100, cancellationToken);
 		Task<string> instagramTask = RunActor(http, token, InstagramActor, new
 		{
 			username = new[] { "perlerareimmobilier" },
 			resultsLimit = ReseauxSociauxLogic.PostsPerNetwork,
 			skipPinnedPosts = true,
 			dataDetailLevel = "detailedData"
-		}, cancellationToken);
+		}, 50, cancellationToken);
 		string linkedInJson = await Safe(linkedInTask);
 		string instagramJson = await Safe(instagramTask);
 		var posts = new List<ReseauPost>();
@@ -128,15 +130,16 @@ internal static class ReseauxPostsSync
 	}
 
 	/// <summary>
-	/// Relie les likes Instagram aux comptes, et les commentaires à leur heure de publication.
-	/// Les likes ne sont relus que si le compteur a changé ou qu'aucun compte n'est encore connu.
+	/// Relie les likes Instagram et LinkedIn aux comptes, et les commentaires à leur heure de publication.
+	/// Les likes Instagram ne sont relus que si le compteur a changé ou qu'aucun compte n'est encore connu.
 	/// Une liste plus courte que le compteur est écartée : le compteur stocké ne bouge pas, le prochain passage relit.
-	/// Instagram ne donne pas l'heure du like : on retient l'heure du constat, sauf au premier passage.
+	/// Ni Instagram ni LinkedIn ne donnent l'heure du like : on retient l'heure du constat, sauf au premier passage.
 	/// </summary>
 	private static async Task ApplyInstagramConstats(ApplicationDbContext db, HttpClient http, string token, List<ReseauPost> posts, CancellationToken cancellationToken)
 	{
 		var instagram = posts.Where((ReseauPost post) => post != null && post.Reseau == ReseauxSociauxLogic.Instagram && !string.IsNullOrWhiteSpace(post.Id)).ToList();
-		if (instagram.Count == 0)
+		var linkedin = posts.Where((ReseauPost post) => post != null && post.Reseau == ReseauxSociauxLogic.LinkedIn && !string.IsNullOrWhiteSpace(post.Id)).ToList();
+		if (instagram.Count == 0 && linkedin.Count == 0)
 		{
 			return;
 		}
@@ -160,7 +163,7 @@ internal static class ReseauxPostsSync
 			{
 				posts = urls,
 				resultsLimit = urls.Count * ReseauxSociauxLogic.MaxLikersPerPost
-			}, cancellationToken));
+			}, 50, cancellationToken));
 			if (json != null)
 			{
 				byCode = ReseauxSociauxLogic.ParseInstagramLikers(json);
@@ -207,6 +210,30 @@ internal static class ReseauxPostsSync
 				post.Likeurs = prior.Likeurs;
 			}
 		}
+		foreach (ReseauPost post in linkedin)
+		{
+			ReseauEngagement prior = ReseauxEngagementStore.Of(previous, post.Reseau, post.Id);
+			IReadOnlyList<string> likers = post.LikersKnown
+				? (IReadOnlyList<string>)(post.LikerAccounts ?? new List<string>())
+				: null;
+			if (likers != null && !ReseauxSociauxLogic.LikersListIsComplete(post.Likes, likers.Count))
+			{
+				likers = null;
+				post.Likes = prior.Likes;
+				if (!string.IsNullOrWhiteSpace(prior.Likeurs))
+				{
+					post.Likeurs = prior.Likeurs;
+				}
+			}
+			else if (!post.LikersKnown && !string.IsNullOrWhiteSpace(prior.Likeurs))
+			{
+				post.Likeurs = prior.Likeurs;
+			}
+			IReadOnlyList<ReseauConstat> comments = post.CommentsKnown
+				? ReseauxSociauxLogic.ReadReactions(post.Reactions).Commentaires
+				: null;
+			post.Reactions = ReseauxSociauxLogic.MergeReactions(prior.Reactions, likers, comments, observed);
+		}
 	}
 
 	private static async Task<string> Safe(Task<string> task)
@@ -221,9 +248,9 @@ internal static class ReseauxPostsSync
 		}
 	}
 
-	private static async Task<string> RunActor(HttpClient http, string token, string actorId, object input, CancellationToken cancellationToken)
+	private static async Task<string> RunActor(HttpClient http, string token, string actorId, object input, int timeoutSeconds, CancellationToken cancellationToken)
 	{
-		string url = "https://api.apify.com/v2/acts/" + actorId + "/run-sync-get-dataset-items?timeout=50&memory=512";
+		string url = "https://api.apify.com/v2/acts/" + actorId + "/run-sync-get-dataset-items?timeout=" + timeoutSeconds + "&memory=512";
 		using var request = new HttpRequestMessage(HttpMethod.Post, url);
 		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 		request.Content = JsonContent.Create(input);

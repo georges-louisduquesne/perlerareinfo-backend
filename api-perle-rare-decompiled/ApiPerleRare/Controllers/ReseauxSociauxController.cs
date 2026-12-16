@@ -98,6 +98,7 @@ public class ReseauxSociauxController : ControllerBase
 			solde = cp.Solde,
 			photo = cp.Photo,
 			instagram = ReseauxSociauxLogic.InstagramCompte(cp.Instagram),
+			linkedin = ReseauxSociauxLogic.LinkedInCompte(cp.LinkedIn),
 			jours = ReseauxSociauxLogic.JoursDe(volumes, cp.Ref)
 		}).ToList();
 		var paireRows = await _context.SollicitationsReseaux.AsNoTracking()

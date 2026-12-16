@@ -103,6 +103,31 @@ public class ReseauxSociauxLogicTests
 	}
 
 	[Fact]
+	public void LinkedIn_reactions_keep_the_profile_slug_and_the_comment_time()
+	{
+		Assert.Equal("celine-thieriet", ReseauxSociauxLogic.LinkedInCompte("https://www.linkedin.com/in/celine-thieriet/"));
+		Assert.Equal("anne-bernard", ReseauxSociauxLogic.LinkedInCompte("https://fr.linkedin.com/in/Anne-Bernard?miniProfileUrn=1"));
+		Assert.Equal(string.Empty, ReseauxSociauxLogic.LinkedInCompte("https://www.linkedin.com/company/perle-rare/"));
+		Assert.Equal(string.Empty, ReseauxSociauxLogic.LinkedInCompte("Céline Thieriet"));
+		Assert.Equal("anne-bernard", ReseauxSociauxLogic.CompteCle("anne-bernard"));
+		string json = """
+		[
+		  {"type":"reaction","id":"r1","reactionType":"LIKE","postId":"99","actor":{"name":"Céline Thieriet","linkedinUrl":"https://www.linkedin.com/in/celine-thieriet"}},
+		  {"type":"comment","id":"c1","postId":"99","createdAt":"2026-12-16T10:50:00.000Z","actor":{"linkedinUrl":"https://www.linkedin.com/in/anne-bernard"}},
+		  {"type":"post","id":"99","linkedinUrl":"https://www.linkedin.com/posts/perle-rare_x","content":"Bonjour","postedAt":{"date":"2026-12-16T09:00:00.000Z"},"engagement":{"likes":1,"comments":1,"reactions":[{"type":"LIKE","count":1}]},"reactionIds":["r1"],"comments":[]}
+		]
+		""";
+		ReseauPost post = Assert.Single(ReseauxSociauxLogic.ParseLinkedIn(json));
+		Assert.True(post.LikersKnown);
+		Assert.Equal(new[] { "celine-thieriet" }, post.LikerAccounts);
+		Assert.Equal("Céline Thieriet", post.Likeurs);
+		Assert.True(post.CommentsKnown);
+		ReseauConstat comment = Assert.Single(ReseauxSociauxLogic.ReadReactions(post.Reactions).Commentaires);
+		Assert.Equal("anne-bernard", comment.Compte);
+		Assert.Equal("2026-12-16T11:50:00", comment.Date);
+	}
+
+	[Fact]
 	public void Latest_sollicitations_are_the_newest_fifty()
 	{
 		var rows = new[]
