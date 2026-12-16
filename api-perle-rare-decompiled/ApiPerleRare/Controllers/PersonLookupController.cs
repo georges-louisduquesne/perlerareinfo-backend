@@ -36,6 +36,9 @@ public class PersonLookupController : ControllerBase
 
 	internal const int GoogleImagesTimeoutSeconds = 45;
 
+	/// <summary>Les photos ne retiennent pas le texte : au-delà, on répond sans elles.</summary>
+	internal const int GoogleImagesGraceSeconds = 8;
+
 	private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
 
 	private sealed record CachedLookup(
@@ -118,6 +121,7 @@ public class PersonLookupController : ControllerBase
 				gl = "fr",
 				hl = "fr",
 			}, GoogleImagesTimeoutSeconds, 512, cancellationToken);
+			ObserveFault(imagesTask);
 
 			string googleJson = null;
 			try
@@ -136,7 +140,12 @@ public class PersonLookupController : ControllerBase
 			string imagesJson = null;
 			try
 			{
-				imagesJson = await imagesTask;
+				var grace = Task.Delay(TimeSpan.FromSeconds(GoogleImagesGraceSeconds), cancellationToken);
+				var finished = await Task.WhenAny(imagesTask, grace);
+				if (finished == imagesTask)
+				{
+					imagesJson = await imagesTask;
+				}
 			}
 			catch (OperationCanceledException)
 			{
@@ -209,10 +218,10 @@ public class PersonLookupController : ControllerBase
 
 	internal static string BuildGoogleQueries(string prenom, string nom)
 	{
-		var fullName = ((prenom ?? "") + " " + (nom ?? "")).Trim();
-		return fullName
-			+ "\n\"" + fullName + "\""
-			+ "\n\"" + fullName + "\" site:linkedin.com/in";
+		// Une seule requête, le nom tel qu’on le taperait dans Google.
+		// Les guillemets et « site:linkedin.com » rallongent l’acteur et ratent
+		// les formes publiques (« Alex de Selve », « Alex C. Le Thomas de Selve »).
+		return ((prenom ?? "") + " " + (nom ?? "")).Trim();
 	}
 
 	internal static string CacheKey(string prenom, string nom)
@@ -248,6 +257,15 @@ public class PersonLookupController : ControllerBase
 			}
 		}
 		Cache[key] = entry;
+	}
+
+	private static void ObserveFault(Task task)
+	{
+		_ = task.ContinueWith(
+			finished => { var ignored = finished.Exception; },
+			CancellationToken.None,
+			TaskContinuationOptions.OnlyOnFaulted,
+			TaskScheduler.Default);
 	}
 
 	private static async Task<string> RunActor(HttpClient http, string token, string actorId, object input, int timeoutSecs, int memory, CancellationToken cancellationToken)

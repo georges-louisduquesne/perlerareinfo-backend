@@ -13,6 +13,14 @@ public class PersonLookupReaderTests
 	[InlineData("Jean", "Dupont", "Jean Dupont", true)]
 	[InlineData("Jean", "Dupont", "Jean-Baptiste Dupont", false)]
 	[InlineData("Jean", "Dupont", "Jean Marc Dupont", false)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "alex catrine L.T.d.S", true)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "Alex de Selve", true)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "Alex Catrine L.T. de Selve", true)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "Alex C. Le Thomas de Selve", true)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "Alex Thomas", false)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "Alex S", false)]
+	[InlineData("Alex", "CATRINE LE THOMAS DE SELVE", "Antoine Eole", false)]
+	[InlineData("Anastasia", "PLASMANS", "Melanie Plasmans", false)]
 	public void Seul_le_prenom_et_le_nom_exacts_comptent(string prenom, string nom, string candidate, bool expected)
 	{
 		Assert.Equal(expected, PersonLookupReader.IsExactPersonName(prenom, nom, candidate));
@@ -271,13 +279,60 @@ public class PersonLookupReaderTests
 	}
 
 	[Fact]
-	public void Construit_les_trois_requetes_Google_pour_une_personne()
+	public void La_recherche_Google_porte_sur_le_nom_tel_quel()
 	{
-		var queries = PersonLookupController.BuildGoogleQueries("Anastasia", "PLASMANS");
-		var lines = queries.Split('\n');
-		Assert.Equal(3, lines.Length);
-		Assert.Equal("Anastasia PLASMANS", lines[0]);
-		Assert.Equal("\"Anastasia PLASMANS\"", lines[1]);
-		Assert.Equal("\"Anastasia PLASMANS\" site:linkedin.com/in", lines[2]);
+		var queries = PersonLookupController.BuildGoogleQueries("Alex", "CATRINE LE THOMAS DE SELVE");
+		Assert.Equal("Alex CATRINE LE THOMAS DE SELVE", queries);
+		Assert.DoesNotContain("\n", queries);
+		Assert.DoesNotContain("site:linkedin.com", queries);
+		Assert.True(PersonLookupController.GoogleImagesGraceSeconds < PersonLookupController.GoogleSearchTimeoutSeconds);
+		Assert.True(PersonLookupController.GoogleImagesGraceSeconds <= 8);
+	}
+
+	[Fact]
+	public void Reconnait_Alex_de_Selve_malgre_les_formes_abregees()
+	{
+		const string googleJson = """
+		[
+		  {
+		    "organicResults": [
+		      {
+		        "title": "alex catrine L.T.d.S",
+		        "websiteTitle": "LinkedIn",
+		        "url": "https://www.linkedin.com/in/alex-catrine-l-t-d-s-8b612471",
+		        "description": "Autor composer & singer - BAD PILOT"
+		      },
+		      {
+		        "title": "Pilöt de Paris - Encyclopédie du rock made in France",
+		        "websiteTitle": "Rock Made in France",
+		        "url": "https://www.rockmadeinfrance.com/encyclo/pilot/2517/",
+		        "description": "Emmené par la voix rebelle d'Alex C. Le Thomas de Selve, les parisiens naviguent entre rock et noisy. Même sous le nom de Bad Pilöt depuis 2015."
+		      },
+		      {
+		        "title": "Bad Pilöt | ITW | Alex de Selve",
+		        "websiteTitle": "Skriber",
+		        "url": "https://skriber.fr/flashbacks/bad-pilot-interview-alex-de-selve-ep-swimming-with-sharks/",
+		        "description": "Mené par Alex de Selve, le trio parisien."
+		      },
+		      {
+		        "title": "Antoine Eole | Guitare",
+		        "websiteTitle": "Exemple",
+		        "url": "https://example.test/antoine-eole",
+		        "description": "Guitariste, sans lien avec ce nom."
+		      }
+		    ]
+		  }
+		]
+		""";
+
+		var profiles = PersonLookupReader.ReadLinkedInFromGoogle(googleJson, "Alex", "CATRINE LE THOMAS DE SELVE");
+		var hits = PersonLookupReader.ReadGoogleForPerson(googleJson, "Alex", "CATRINE LE THOMAS DE SELVE");
+
+		Assert.Single(profiles);
+		Assert.Equal("alex catrine L.T.d.S", profiles[0].Name);
+		Assert.Equal("https://www.linkedin.com/in/alex-catrine-l-t-d-s-8b612471", profiles[0].Url);
+		Assert.Equal(2, hits.Count);
+		Assert.Contains(hits, hit => hit.Url.Contains("rockmadeinfrance.com"));
+		Assert.Contains(hits, hit => hit.Url.Contains("skriber.fr"));
 	}
 }

@@ -79,7 +79,8 @@ public class ParsedAiSummary
 
 /// <summary>
 /// Lit les réponses Apify (Google Search, AI Overview, Google Images, LinkedIn)
-/// et filtre les résultats pour ne retenir que la personne exacte (prénom + nom).
+/// et ne garde que la même personne : nom complet, ou forme publique abrégée
+/// (particules omises, initiales du type L.T.d.S).
 /// </summary>
 public static class PersonLookupReader
 {
@@ -135,22 +136,9 @@ public static class PersonLookupReader
 
 	public static bool IsExactPersonName(string prenom, string nom, string candidate)
 	{
-		var target = NameTokens((prenom ?? "") + " " + (nom ?? ""));
-		var found = NameTokens(candidate);
-		if (target.Count < 2 || found.Count != target.Count)
-		{
-			return false;
-		}
-		var left = target.OrderBy(token => token, StringComparer.Ordinal).ToArray();
-		var right = found.OrderBy(token => token, StringComparer.Ordinal).ToArray();
-		for (var i = 0; i < left.Length; i++)
-		{
-			if (left[i] != right[i])
-			{
-				return false;
-			}
-		}
-		return true;
+		var target = LookupTokens((prenom ?? "") + " " + (nom ?? ""));
+		var found = LookupTokens(candidate);
+		return NamesAlign(target, found, consumeAllFound: true);
 	}
 
 	public static List<string> NameTokens(string value)
@@ -690,8 +678,8 @@ public static class PersonLookupReader
 
 	internal static bool MentionsPerson(string prenom, string nom, params string[] fields)
 	{
-		var target = NameTokens((prenom ?? "") + " " + (nom ?? ""));
-		if (target.Count < 2)
+		var target = LookupTokens((prenom ?? "") + " " + (nom ?? ""));
+		if (SignificantIndexes(target).Count < 2)
 		{
 			return false;
 		}
@@ -700,15 +688,163 @@ public static class PersonLookupReader
 		{
 			return false;
 		}
-		var words = new HashSet<string>(haystack.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
-		if (target.All(token => words.Contains(token)))
+		var words = LookupTokens(haystack);
+		var first = target[SignificantIndexes(target)[0]];
+		for (var start = 0; start < words.Count; start++)
+		{
+			if (words[start] != first)
+			{
+				continue;
+			}
+			if (NamesAlign(target, words.Skip(start).ToList(), consumeAllFound: false))
+			{
+				return true;
+			}
+		}
+		var compact = haystack.Replace(" ", "");
+		var compactTarget = string.Concat(SignificantTokens(target));
+		return compactTarget.Length >= 6 && compact.Contains(compactTarget, StringComparison.Ordinal);
+	}
+
+	private static List<string> LookupTokens(string value)
+	{
+		var tokens = new List<string>();
+		foreach (var token in Fold(value).Split(' '))
+		{
+			if (token.Length == 0 || IsTitle(token) || IsAllDigits(token))
+			{
+				continue;
+			}
+			tokens.Add(token);
+		}
+		return tokens;
+	}
+
+	private static bool IsTitle(string token)
+	{
+		return token is "mr" or "mme" or "mlle" or "dr" or "docteur" or "pr" or "professeur" or "me" or "maitre";
+	}
+
+	private static bool IsParticle(string token)
+	{
+		return token is "de" or "des" or "du" or "la" or "le" or "les" or "d" or "au" or "aux";
+	}
+
+	private static List<int> SignificantIndexes(List<string> tokens)
+	{
+		var indexes = new List<int>();
+		for (var i = 0; i < tokens.Count; i++)
+		{
+			if (!IsParticle(tokens[i]))
+			{
+				indexes.Add(i);
+			}
+		}
+		return indexes;
+	}
+
+	private static IEnumerable<string> SignificantTokens(List<string> tokens)
+	{
+		foreach (var index in SignificantIndexes(tokens))
+		{
+			yield return tokens[index];
+		}
+	}
+
+	/// <summary>
+	/// Le prénom et le dernier mot du nom doivent coller. Les mots du milieu peuvent
+	/// manquer (« Alex de Selve »). Une initiale ne remplace le nom de famille que
+	/// si elle enchaîne le reste du nom (« L.T.d.S »), pas un simple « S ».
+	/// </summary>
+	private static bool NamesAlign(List<string> target, List<string> found, bool consumeAllFound)
+	{
+		var significant = SignificantIndexes(target);
+		if (significant.Count < 2)
+		{
+			return false;
+		}
+		if (consumeAllFound && SignificantIndexes(found).Count < 2)
+		{
+			return false;
+		}
+		var first = significant[0];
+		var last = significant[significant.Count - 1];
+		var i = 0;
+		var j = 0;
+		var matchedFirst = false;
+		var matchedLast = false;
+		var skippedSignificant = false;
+		while (i < target.Count && j < found.Count)
+		{
+			if (TokenMatch(target[i], found[j], i != first))
+			{
+				if (i == last && found[j].Length == 1 && skippedSignificant)
+				{
+					return false;
+				}
+				if (i == first)
+				{
+					matchedFirst = true;
+				}
+				if (i == last)
+				{
+					matchedLast = true;
+				}
+				i++;
+				j++;
+				if (matchedFirst && matchedLast && i > last)
+				{
+					if (!consumeAllFound)
+					{
+						return true;
+					}
+					break;
+				}
+				continue;
+			}
+			if (IsParticle(target[i]))
+			{
+				i++;
+				continue;
+			}
+			if (IsParticle(found[j]))
+			{
+				j++;
+				continue;
+			}
+			if (i != first && i != last)
+			{
+				skippedSignificant = true;
+				i++;
+				continue;
+			}
+			return false;
+		}
+		if (!matchedFirst || !matchedLast)
+		{
+			return false;
+		}
+		if (!consumeAllFound)
 		{
 			return true;
 		}
-		// URLs/handles like "anastasiaplasmans" without space separator
-		var compact = haystack.Replace(" ", "");
-		var compactTarget = string.Concat(target);
-		return compactTarget.Length >= 6 && compact.Contains(compactTarget, StringComparison.Ordinal);
+		while (j < found.Count && IsParticle(found[j]))
+		{
+			j++;
+		}
+		return j >= found.Count;
+	}
+
+	private static bool TokenMatch(string targetToken, string foundToken, bool allowInitial)
+	{
+		if (targetToken == foundToken)
+		{
+			return true;
+		}
+		return allowInitial
+			&& foundToken.Length == 1
+			&& targetToken.Length > 1
+			&& targetToken[0] == foundToken[0];
 	}
 
 	internal static bool TryLinkedInProfileSlug(string url, out string slug)
