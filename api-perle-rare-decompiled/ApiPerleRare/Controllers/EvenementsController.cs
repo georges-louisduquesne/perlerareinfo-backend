@@ -280,6 +280,10 @@ public class EvenementsController : ControllerBase
 		{
 			return NotFound();
 		}
+		if (PastOnlyEventDates.RejectsChange(evenements.ETypeEvenement, evenements.EDate, stored.EDate, DateTime.UtcNow))
+		{
+			return BadRequest(PastOnlyEventDates.RejectionMessage);
+		}
 		_context.Entry(evenements).State = EntityState.Modified;
 		try
 		{
@@ -305,6 +309,10 @@ public class EvenementsController : ControllerBase
 			if (evenements != null && !await MayReadLinkedContactAsync(evenements.ERefContact))
 			{
 				return NotFound();
+			}
+			if (evenements != null && PastOnlyEventDates.RejectsNew(evenements.ETypeEvenement, evenements.EDate, DateTime.UtcNow))
+			{
+				return BadRequest(PastOnlyEventDates.RejectionMessage);
 			}
 			if (!evenements.EDateCreation.HasValue)
 			{
