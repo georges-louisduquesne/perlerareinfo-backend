@@ -345,6 +345,15 @@ internal static class ReseauxSociauxLogic
 		return nowUnix - storedUnix >= SyncStaleSeconds;
 	}
 
+	/// <summary>
+	/// Le cache n'est à jour que si LinkedIn et Instagram ont répondu.
+	/// Un réseau manquant laisse l'horloge ancienne : la page suivante relance le chargement.
+	/// </summary>
+	internal static bool SyncCoversBothNetworks(bool linkedInReceived, bool instagramReceived)
+	{
+		return linkedInReceived && instagramReceived;
+	}
+
 	/// <summary>Minuit du premier jour de la fenêtre (aujourd'hui et les 59 jours d'avant).</summary>
 	internal static DateTime FenetreDepuis(DateTime paris)
 	{

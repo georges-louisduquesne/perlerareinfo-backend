@@ -97,19 +97,22 @@ internal static class ReseauxPostsSync
 				row.PubMaj = nowParis;
 			}
 		}
-		int unix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-		AdminVersions stamp = await db.AdminVersions.FirstOrDefaultAsync((AdminVersions v) => v.AvParamName == ReseauxSociauxLogic.SyncParam, cancellationToken);
-		if (stamp == null)
+		if (ReseauxSociauxLogic.SyncCoversBothNetworks(linkedInJson != null, instagramJson != null))
 		{
-			db.AdminVersions.Add(new AdminVersions
+			int unix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+			AdminVersions stamp = await db.AdminVersions.FirstOrDefaultAsync((AdminVersions v) => v.AvParamName == ReseauxSociauxLogic.SyncParam, cancellationToken);
+			if (stamp == null)
 			{
-				AvParamName = ReseauxSociauxLogic.SyncParam,
-				AvVersion = unix
-			});
-		}
-		else
-		{
-			stamp.AvVersion = unix;
+				db.AdminVersions.Add(new AdminVersions
+				{
+					AvParamName = ReseauxSociauxLogic.SyncParam,
+					AvVersion = unix
+				});
+			}
+			else
+			{
+				stamp.AvVersion = unix;
+			}
 		}
 		await ApplyInstagramConstats(db, http, token, posts, cancellationToken);
 		await db.SaveChangesAsync(cancellationToken);

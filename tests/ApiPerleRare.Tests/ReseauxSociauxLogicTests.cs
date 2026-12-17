@@ -68,6 +68,9 @@ public class ReseauxSociauxLogicTests
 		Assert.True(ReseauxSociauxLogic.SyncIsStale(0, 1_700_000_000));
 		Assert.True(ReseauxSociauxLogic.SyncIsStale(1_700_000_000, 1_700_000_000 + ReseauxSociauxLogic.SyncStaleSeconds));
 		Assert.False(ReseauxSociauxLogic.SyncIsStale(1_700_000_000, 1_700_000_000 + 60));
+		Assert.True(ReseauxSociauxLogic.SyncCoversBothNetworks(true, true));
+		Assert.False(ReseauxSociauxLogic.SyncCoversBothNetworks(false, true));
+		Assert.False(ReseauxSociauxLogic.SyncCoversBothNetworks(true, false));
 	}
 
 	[Fact]

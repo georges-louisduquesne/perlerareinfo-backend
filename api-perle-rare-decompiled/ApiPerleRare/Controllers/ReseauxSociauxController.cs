@@ -9,8 +9,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 namespace ApiPerleRare.Controllers;
 
@@ -48,22 +46,14 @@ public class ReseauxSociauxController : ControllerBase
 		public string Type { get; set; }
 	}
 
-	private static int _refreshing;
-
 	private readonly ApplicationDbContext _context;
 
 	private readonly IConfiguration _configuration;
 
-	private readonly IServiceScopeFactory _scopes;
-
-	private readonly ILogger<ReseauxSociauxController> _logger;
-
-	public ReseauxSociauxController(ApplicationDbContext context, IConfiguration configuration, IServiceScopeFactory scopes, ILogger<ReseauxSociauxController> logger)
+	public ReseauxSociauxController(ApplicationDbContext context, IConfiguration configuration)
 	{
 		_context = context;
 		_configuration = configuration;
-		_scopes = scopes;
-		_logger = logger;
 	}
 
 	[HttpGet]
@@ -217,14 +207,10 @@ public class ReseauxSociauxController : ControllerBase
 		int nowUnix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 		bool stale = ReseauxSociauxLogic.SyncIsStale(stamp, nowUnix);
 		string warning = string.Empty;
-		if (refresh || rows.Count == 0)
+		if (refresh || rows.Count == 0 || stale)
 		{
 			warning = await ReseauxPostsSync.RefreshAsync(_context, _configuration, cancellationToken) ?? string.Empty;
 			rows = await LoadPosts(cancellationToken);
-		}
-		else if (stale)
-		{
-			RefreshInBackground();
 		}
 		var engagement = await ReseauxEngagementStore.LoadAsync(_context, cancellationToken);
 		rows = await CompleterPostsSeptJours(rows, engagement, cancellationToken);
@@ -516,32 +502,6 @@ public class ReseauxSociauxController : ControllerBase
 		AdminVersions row = await _context.AdminVersions.AsNoTracking()
 			.FirstOrDefaultAsync((AdminVersions v) => v.AvParamName == ReseauxSociauxLogic.SyncParam, cancellationToken);
 		return row?.AvVersion ?? 0;
-	}
-
-	private void RefreshInBackground()
-	{
-		if (Interlocked.Exchange(ref _refreshing, 1) == 1)
-		{
-			return;
-		}
-		_ = Task.Run(async () =>
-		{
-			try
-			{
-				using IServiceScope scope = _scopes.CreateScope();
-				var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-				var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
-				await ReseauxPostsSync.RefreshAsync(db, configuration, CancellationToken.None);
-			}
-			catch (Exception ex)
-			{
-				_logger.LogError(ex, "Reseaux posts");
-			}
-			finally
-			{
-				Interlocked.Exchange(ref _refreshing, 0);
-			}
-		});
 	}
 
 	private static DateTime ParisNow()
