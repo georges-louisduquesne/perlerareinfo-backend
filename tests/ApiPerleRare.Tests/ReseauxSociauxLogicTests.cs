@@ -128,6 +128,16 @@ public class ReseauxSociauxLogicTests
 	}
 
 	[Fact]
+	public void A_reaction_date_counts_only_inside_the_last_seven_days()
+	{
+		DateTime today = new DateTime(2026, 12, 16);
+		Assert.True(ReseauxSociauxLogic.ReactionsDansSeptJours("like\tanne\t2026-12-10T08:00:00", today));
+		Assert.True(ReseauxSociauxLogic.ReactionsDansSeptJours("commentaire\tanne\t2026-12-16T23:00:00", today));
+		Assert.False(ReseauxSociauxLogic.ReactionsDansSeptJours("like\tanne\t2026-12-09T08:00:00", today));
+		Assert.False(ReseauxSociauxLogic.ReactionsDansSeptJours("like\tanne\t", today));
+	}
+
+	[Fact]
 	public void Latest_sollicitations_are_the_newest_fifty()
 	{
 		var rows = new[]

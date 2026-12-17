@@ -833,6 +833,33 @@ internal static class ReseauxSociauxLogic
 		return string.Empty;
 	}
 
+	/// <summary>Vrai si une ligne like ou commentaire porte une date dans les 7 jours civils, aujourd'hui inclus.</summary>
+	internal static bool ReactionsDansSeptJours(string raw, DateTime parisAujourdhui)
+	{
+		ReseauReactions reactions = ReadReactions(raw);
+		foreach (ReseauConstat row in reactions.Likes.Concat(reactions.Commentaires))
+		{
+			if (DateDansSeptJours(row?.Date, parisAujourdhui))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	internal static bool DateDansSeptJours(string iso, DateTime parisAujourdhui)
+	{
+		if (string.IsNullOrWhiteSpace(iso) || iso.Length < 10)
+		{
+			return false;
+		}
+		string day = iso.Substring(0, 10);
+		string start = parisAujourdhui.Date.AddDays(1 - JoursVolume).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+		string end = parisAujourdhui.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+		return string.Compare(day, start, StringComparison.Ordinal) >= 0
+			&& string.Compare(day, end, StringComparison.Ordinal) <= 0;
+	}
+
 	internal static ReseauReactions ReadReactions(string raw)
 	{
 		var likes = new List<ReseauConstat>();

@@ -227,9 +227,9 @@ public class ReseauxSociauxController : ControllerBase
 			RefreshInBackground();
 		}
 		var engagement = await ReseauxEngagementStore.LoadAsync(_context, cancellationToken);
+		rows = await CompleterPostsSeptJours(rows, engagement, cancellationToken);
 		var posts = rows
 			.OrderByDescending((PublicationsReseaux row) => row.PubDatePublication)
-			.Take(ReseauxSociauxLogic.PostsShown)
 			.Select((PublicationsReseaux row) =>
 			{
 				ReseauEngagement eng = ReseauxEngagementStore.Of(engagement, row.PubReseau, row.PubPostId);
@@ -427,6 +427,80 @@ public class ReseauxSociauxController : ControllerBase
 			MrContenu = ReseauxSociauxLogic.DefaultCommentaireContenu()
 		});
 		await _context.SaveChangesAsync(cancellationToken);
+	}
+
+	/// <summary>
+	/// Les 6 cartes restent les plus récentes. Le tableau des 7 jours a aussi besoin
+	/// des posts sollicités cette semaine et de ceux dont un like ou un commentaire est daté dans la fenêtre.
+	/// </summary>
+	private async Task<List<PublicationsReseaux>> CompleterPostsSeptJours(
+		List<PublicationsReseaux> recent,
+		IReadOnlyDictionary<string, ReseauEngagement> engagement,
+		CancellationToken cancellationToken)
+	{
+		var rows = recent ?? new List<PublicationsReseaux>();
+		DateTime paris = ParisNow();
+		DateTime depuis = paris.Date.AddDays(1 - ReseauxSociauxLogic.JoursVolume);
+		var keys = new HashSet<string>(StringComparer.Ordinal);
+		foreach (PublicationsReseaux row in rows)
+		{
+			keys.Add(ReseauxEngagementStore.Key(row.PubReseau, row.PubPostId));
+		}
+		var wanted = new List<(string Reseau, string Id)>();
+		void Want(string reseau, string id)
+		{
+			if (string.IsNullOrWhiteSpace(reseau) || string.IsNullOrWhiteSpace(id))
+			{
+				return;
+			}
+			string key = ReseauxEngagementStore.Key(reseau, id);
+			if (!keys.Add(key))
+			{
+				return;
+			}
+			wanted.Add((reseau, id));
+		}
+		var solicited = await _context.SollicitationsReseaux.AsNoTracking()
+			.Where((SollicitationsReseaux s) => s.SrDateEnvoi >= depuis)
+			.Select((SollicitationsReseaux s) => new { s.SrPostId, s.SrReseau })
+			.ToListAsync(cancellationToken);
+		foreach (var item in solicited)
+		{
+			Want(item.SrReseau, item.SrPostId);
+		}
+		if (engagement != null)
+		{
+			foreach (KeyValuePair<string, ReseauEngagement> pair in engagement)
+			{
+				if (pair.Value == null || !ReseauxSociauxLogic.ReactionsDansSeptJours(pair.Value.Reactions, paris))
+				{
+					continue;
+				}
+				int cut = pair.Key.IndexOf('\n');
+				if (cut <= 0 || cut >= pair.Key.Length - 1)
+				{
+					continue;
+				}
+				Want(pair.Key.Substring(0, cut), pair.Key.Substring(cut + 1));
+			}
+		}
+		if (wanted.Count == 0)
+		{
+			return rows;
+		}
+		string[] ids = wanted.Select((item) => item.Id).Distinct(StringComparer.Ordinal).ToArray();
+		List<PublicationsReseaux> found = await _context.PublicationsReseaux.AsNoTracking()
+			.Where((PublicationsReseaux p) => ids.Contains(p.PubPostId))
+			.ToListAsync(cancellationToken);
+		var keep = new HashSet<string>(wanted.Select((item) => ReseauxEngagementStore.Key(item.Reseau, item.Id)), StringComparer.Ordinal);
+		foreach (PublicationsReseaux row in found)
+		{
+			if (keep.Contains(ReseauxEngagementStore.Key(row.PubReseau, row.PubPostId)))
+			{
+				rows.Add(row);
+			}
+		}
+		return rows;
 	}
 
 	private async Task<List<PublicationsReseaux>> LoadPosts(CancellationToken cancellationToken)
